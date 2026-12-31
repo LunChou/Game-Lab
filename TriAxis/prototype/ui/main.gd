@@ -10,6 +10,7 @@ const Board3D = preload("res://ui/board3d.gd")
 const Bot = preload("res://ai/bot.gd")
 const Palette = preload("res://ui/palette.gd")
 const CsvExport = preload("res://io/csv_export.gd")
+const Config = preload("res://rules/config.gd")
 
 ## Shortest time a computer move stays "thinking", so a human can follow it.
 const BOT_MIN_DELAY_MS := 450
@@ -55,6 +56,8 @@ var _bot_failed := false
 ## Start-screen choices.
 var _setup_vs_bot := true
 var _setup_level: int = Bot.Level.NORMAL
+## Rules for the next game: "v0.2" (test candidate) or "v0.1" (baseline).
+var _setup_rules := "v0.2"
 var _setup_bot_side := 1
 ## Nodes touched by the last action, marked so the opponent's move is easy to see.
 var last_marks: Array = []
@@ -366,6 +369,12 @@ func _build_layout() -> void:
 	_board3d.set_interface_visible(true)
 
 
+## One-paragraph summary of each rules version for the start screen.
+const RULES_SUMMARY := {
+	"v0.2": "將士相鄰（距離 1）才保護；兩兵正交夾住敵士／敵炮即可消滅（90° 或 180°）；須先除掉敵士，再由將與友軍（含將）佔王座相鄰點過半後入位；破局只有正常／最終兩階段，各 20 手。",
+	"v0.1": "將士距離 ≤ 2 保護；兩兵須成 90° 包圍；奪王座時將以外的友軍佔過半；敵士存活即封鎖王座；破局為正常／圍城／最終 40／20／20 手。",
+}
+
 const LEGEND_COMMON := "將 General　士 Guard　兵 Soldier　炮 Cannon　　赤方＝赤玉色　青方＝青玉色\n"
 const LEGEND_2D := "象牙框＝已選取　藕紫框＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅框＝可吃子　橙框＝連線／包圍目標　青綠框＝可點選　古銅框＝王座　保＝士受將保護\n" + \
 	"每層以 x 為橫軸（左 -1 → 右 +1）、y 為縱軸（上 +1 → 下 -1）；同一 (x,y) 在相鄰層亦為正交相鄰。"
@@ -550,6 +559,8 @@ func _start(first: int) -> void:
 	bot_player = _setup_bot_side if _setup_vs_bot else -1
 	if bot_player != -1:
 		_bot = Bot.new(_setup_level)
+	# Rules are fixed for the whole game; they change only when a new game starts.
+	game.config = Config.preset(_setup_rules)
 	game.new_game(first)
 	started = true
 	_clear_selection()
@@ -752,7 +763,10 @@ func _ask_export_csv() -> void:
 func export_csv_to(path: String) -> bool:
 	if not path.to_lower().ends_with(".csv"):
 		path += ".csv"
-	var err := CsvExport.save(game, path)
+	var setup := "雙人對戰"
+	if bot_player != -1:
+		setup = "對電腦・%s・電腦執%s" % [Bot.LEVEL_NAMES[_bot.level], PLAYER_NAMES[bot_player]]
+	var err := CsvExport.save(game, path, setup)
 	if err == OK:
 		_show_export_result("已匯出 %d 筆紀錄：%s" % [game.records.size(), path], true)
 	else:
@@ -856,6 +870,10 @@ func _click_combat(p: Vector3i) -> void:
 		if pc.type == Game.PieceType.GENERAL:
 			var th := _throne_hint(pc)
 			hint = th if hint == "" else hint + "\n" + th
+		if pc.type == Game.PieceType.GENERAL or pc.type == Game.PieceType.GUARD:
+			var lh := _link_hint(pc)
+			if lh != "":
+				hint = lh if hint == "" else hint + "\n" + lh
 	else:
 		selected = -1
 
@@ -932,6 +950,10 @@ func _render_cells() -> void:
 			"type": pc.type if not pc.is_empty() else -1,
 			"protected": started and game.phase == Game.Phase.COMBAT and not pc.is_empty() \
 				and pc.type == Game.PieceType.GUARD and game.is_protected(pc),
+			# v0.2: this Guard currently stops the enemy from taking the throne.
+			"blocking": started and game.phase == Game.Phase.COMBAT and not pc.is_empty() \
+				and pc.type == Game.PieceType.GUARD and game.config.guard_blocks_only_adjacent_protected \
+				and game.throne_blocked(1 - pc.owner),
 			"throne": started and game.throne_set and p == game.throne,
 			"forbidden": p == Board.CENTER and not game.throne_set,
 			"highlight": hl.get(p, "") if show_board else "",
@@ -947,6 +969,7 @@ func _render_cells() -> void:
 		c.owner_id = s.owner
 		c.piece_type = s.type
 		c.is_protected = s.protected
+		c.is_blocking = s.blocking
 		c.is_throne = s.throne
 		c.forbidden_center = s.forbidden
 		c.highlight = s.highlight
@@ -975,16 +998,20 @@ func _render_status() -> void:
 	lines.append(counts)
 	if game.phase == Game.Phase.COMBAT:
 		var limit: int = game._no_progress_limit()
-		lines.append("王座 %s（需 %d 支援）　破局階段：%s　保護距離：%s　無進展 %d / %d　本局面出現 %d 次" % [
-			Board.fmt(game.throne), game.support_needed(), Game.STAGE_NAMES[game.stage],
+		lines.append("王座 %s（需 %d 支援%s）　破局階段：%s　保護距離：%s　無進展 %d / %d　本局面出現 %d 次" % [
+			Board.fmt(game.throne), game.support_needed(),
+			"，含將" if game.config.throne_support_includes_general else "",
+			Game.STAGE_NAMES[game.stage],
 			"解除" if game.protection_range() < 0 else "≤ %d" % game.protection_range(),
 			game.no_progress, limit, game.repetition_count()])
 		var gate: Array = []
 		for pl in 2:
 			var guard_gone: bool = game.find_piece(1 - pl, Game.PieceType.GUARD).is_empty()
+			var gate_text := "敵士已除" if guard_gone else "敵士未封鎖"
+			if game.throne_blocked(pl):
+				gate_text = "[color=#9aa0aa]受敵士封鎖[/color]"
 			var sup: int = game.throne_support(pl)
-			gate.append("%s：%s　王座支援 %s" % [_pname(pl),
-				"敵士已除" if guard_gone else "[color=#9aa0aa]受敵士封鎖[/color]",
+			gate.append("%s：%s　王座支援 %s" % [_pname(pl), gate_text,
 				("[color=#2ecc71]%d / %d[/color]" if sup >= game.support_needed() else "%d / %d") % [sup, game.support_needed()]])
 		lines.append("　　".join(gate))
 	_status.text = "\n".join(lines)
@@ -997,26 +1024,68 @@ func _throne_hint(gen: Dictionary) -> String:
 	if claim:
 		return "可奪王座！點選王座 %s 即可獲勝。" % Board.fmt(game.throne)
 	var missing: Array = []
-	if not game.find_piece(1 - player, Game.PieceType.GUARD).is_empty():
-		missing.append("敵方士仍在場")
+	if game.throne_blocked(player):
+		if game.config.guard_blocks_only_adjacent_protected:
+			missing.append("敵士緊鄰王座且受將保護（讓它失去保護或離開王座旁即可解除）")
+		else:
+			missing.append("敵方士仍在場")
 	if Board.manhattan(gen.pos, game.throne) != 1:
 		missing.append("將需先走到王座的正交相鄰點")
 	var sup: int = game.throne_support(player)
 	var need: int = game.support_needed()
 	if sup < need:
 		var spots: Array = []
+		var with_general: bool = game.config.throne_support_includes_general
 		for n in game.throne_neighbors():
 			var pc: Dictionary = game.piece_at(n)
-			if pc.is_empty() or pc.owner != player or pc.type == Game.PieceType.GENERAL:
+			if pc.is_empty() or pc.owner != player or (pc.type == Game.PieceType.GENERAL and not with_general):
 				if n != gen.pos:
 					spots.append(Board.fmt(n))
-		missing.append("王座相鄰點上的己方支援 %d / %d（將原本的位置不算；可補位：%s）" % [sup, need, "、".join(spots)])
+		missing.append("王座相鄰點上的己方支援 %d / %d（%s；可補位：%s）" % [sup, need,
+			"將本身也算" if with_general else "將原本的位置不算", "、".join(spots)])
 	if missing.is_empty():
 		return "奪王座條件看似已滿足，但此步目前不合法。"
 	return "奪王座尚缺：" + "；".join(missing) + "。"
 
 
+## Previews how moving the selected General or Guard changes the Guard's
+## protection and (v0.2) its throne block, per destination.
+func _link_hint(pc: Dictionary) -> String:
+	if game.find_piece(pc.owner, Game.PieceType.GUARD).is_empty() or game.protection_range() < 0:
+		return ""
+	var keep: Array = []
+	var lose: Array = []
+	var block: Array = []
+	var seen := {}
+	for a in game.actions_for_piece(pc.id):
+		if a.throne or seen.has(a.to):
+			continue
+		seen[a.to] = true
+		var after: Dictionary = game.link_after(a)
+		(keep if after.protected else lose).append(Board.fmt(a.to))
+		if after.blocking:
+			block.append(Board.fmt(a.to))
+	var parts: Array = []
+	if not keep.is_empty():
+		parts.append("士保持受保護：" + "、".join(keep))
+	if not lose.is_empty():
+		parts.append("士會失去保護：" + "、".join(lose))
+	if game.config.guard_blocks_only_adjacent_protected:
+		parts.append(("士可封鎖敵方王座：" + "、".join(block)) if not block.is_empty() else "移動後士都無法封鎖敵方王座")
+	return "移動預覽　" + "；".join(parts) + "。"
+
+
 func _render_start_controls() -> void:
+	_controls.add_child(_label("規則版本", FS_HEAD))
+	var rules := OptionButton.new()
+	for v in Config.VERSIONS:
+		rules.add_item(Config.VERSION_NAMES[v])
+	rules.select(Config.VERSIONS.find(_setup_rules))
+	rules.item_selected.connect(func(i):
+		_setup_rules = Config.VERSIONS[i]
+		_refresh())
+	_controls.add_child(rules)
+	_controls.add_child(_label(RULES_SUMMARY[_setup_rules], FS_SMALL))
 	_controls.add_child(_label("對戰模式", FS_HEAD))
 	var mode := OptionButton.new()
 	mode.add_item("對電腦", 1)
@@ -1123,7 +1192,7 @@ func _render_controls() -> void:
 			_controls.add_child(_label("點選一個空置角點（青框）作為本局王座。", FS_SMALL))
 		Game.Phase.COMBAT:
 			_controls.add_child(_label("%s 行動" % PLAYER_NAMES[game.current_player], FS_HEAD))
-			_controls.add_child(_label("點選己方棋子，再點選目的地。兵移至空點形成 90° 包圍時會自動消滅敵士／敵炮。", FS_SMALL))
+			_controls.add_child(_label("點選己方棋子，再點選目的地。兵移至空點形成%s時會自動消滅敵士／敵炮。" % ("兩兵夾殺（90° 或 180°）" if game.config.encircle_any_angle else " 90° 包圍"), FS_SMALL))
 			if selected != -1:
 				_controls.add_child(_button("取消選取", func():
 					_clear_selection()

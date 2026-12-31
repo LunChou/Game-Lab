@@ -171,7 +171,8 @@ func _choose_appointment(g, me: int) -> Dictionary:
 			var d := Board.manhattan(gp, sp)
 			var s := 0.0
 			s += Board.ortho_neighbors(gp).size() * 1.5   # a mobile General
-			s += 8.0 if d <= 2 else (3.0 if d <= 3 else 0.0)
+			var r: int = g.config.protection_normal   # protected from the start of combat
+			s += 8.0 if d <= r else (3.0 if d <= r + 1 else 0.0)
 			s -= _enemy_soldier_axes(g, me, sp) * 4.0     # a Guard that is easy to encircle
 			s += rng.randf() * 0.5
 			if s > best_score:
@@ -181,13 +182,18 @@ func _choose_appointment(g, me: int) -> Dictionary:
 
 
 ## Number of distinct axes on which enemy soldiers stand next to pos.
+## How close enemy soldiers are to encircling pos: the number of axes they
+## hold next to it (v0.1, 90° only), or the number of them next to it when
+## any angle counts (v0.2). Two or more means encircled.
 func _enemy_soldier_axes(g, me: int, pos: Vector3i) -> int:
 	var axes := {}
+	var count := 0
 	for n in Board.ortho_neighbors(pos):
 		var pc: Dictionary = g.piece_at(n)
 		if not pc.is_empty() and pc.owner != me and pc.type == Game.PieceType.SOLDIER:
 			axes[Board.axis_of(n - pos)] = true
-	return axes.size()
+			count += 1
+	return count if g.config.encircle_any_angle else axes.size()
 
 
 # --------------------------------------------------------------------------
@@ -462,7 +468,7 @@ func _static(c, player: int) -> float:
 		var gen: Dictionary = c.find_piece(side, Game.PieceType.GENERAL)
 		if gen.is_empty():
 			continue
-		if c.find_piece(1 - side, Game.PieceType.GUARD).is_empty():
+		if not c.throne_blocked(side):
 			# Throne race: supporters in place and the General close by.
 			var t := 15.0
 			t += 6.0 * mini(c.throne_support(side), c.support_needed())

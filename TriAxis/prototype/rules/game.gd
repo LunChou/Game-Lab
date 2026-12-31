@@ -65,7 +65,10 @@ var result_detail := ""
 var event_log: Array[String] = []
 ## One structured row per event_log line, for exporting the game record.
 ## Keys: seq, move_no, phase, stage, actor, action, amount, piece, from, to,
-## removed, count0, count1, text. Lines the engine writes by itself (phase
+## removed, count0, count1, text, no_progress, protected, blocking, support,
+## encircle. protected / blocking / support are two-element arrays indexed by
+## player (blocking[p]: p's Guard blocks the enemy's throne). encircle
+## describes a soldier encirclement, such as "180°（2 兵）". Lines the engine writes by itself (phase
 ## changes, reveals, results) have actor -1 and action "系統".
 var records: Array = []
 ## Combat moves played so far (both sides).
@@ -265,15 +268,44 @@ func support_needed() -> int:
 	return throne_neighbors().size() / 2 + 1
 
 
-## §10.1: player's non-General pieces on the throne's orthogonal neighbours.
-## The General never counts, since its square is vacated when it enters.
+## §10.1: player's pieces on the throne's orthogonal neighbours.
+## v0.1 counts after the General steps in, so the General never counts.
+## v0.2 (config.throne_support_includes_general) counts before the move,
+## General included.
 func throne_support(player: int) -> int:
 	var support := 0
 	for n in throne_neighbors():
 		var pc := piece_at(n)
-		if not pc.is_empty() and pc.owner == player and pc.type != PieceType.GENERAL:
+		if pc.is_empty() or pc.owner != player:
+			continue
+		if pc.type != PieceType.GENERAL or config.throne_support_includes_general:
 			support += 1
 	return support
+
+
+## §10.1: does the enemy Guard stop `player` from taking the throne?
+## v0.1: whenever it is alive. v0.2: only while it is orthogonally next to the
+## throne and protected in the current stage.
+func throne_blocked(player: int) -> bool:
+	var guard := find_piece(1 - player, PieceType.GUARD)
+	if guard.is_empty():
+		return false
+	if not config.guard_blocks_only_adjacent_protected:
+		return true
+	return Board.manhattan(guard.pos, throne) == 1 and is_protected(guard)
+
+
+## For a General or Guard move: would the mover's Guard still be protected
+## afterwards, and would it block the enemy's throne? Uses the current stage.
+## Returns {protected: bool, blocking: bool}; both false without a Guard.
+func link_after(action: Dictionary) -> Dictionary:
+	var pc: Dictionary = pieces[action.piece]
+	var from: Vector3i = pc.pos
+	pc.pos = action.to
+	var guard := find_piece(pc.owner, PieceType.GUARD)
+	var out := {"protected": is_protected(guard), "blocking": throne_set and throne_blocked(1 - pc.owner)}
+	pc.pos = from
+	return out
 
 
 func legal_actions() -> Array:
@@ -644,11 +676,11 @@ func basic_combat_actions(player: int) -> Array:
 	return out
 
 
-## §10.1: enemy Guard gone, and after the General steps in, other friendly
-## pieces occupy a strict majority of the throne's orthogonal neighbours.
-## The General leaves its square, so that square never counts.
+## §10.1: the General stands next to the (empty) throne, the enemy Guard does
+## not block it, and the player holds a strict majority of the throne's
+## orthogonal neighbours (see throne_support for how v0.1 and v0.2 count).
 func can_claim_throne(player: int) -> bool:
-	if not find_piece(1 - player, PieceType.GUARD).is_empty():
+	if throne_blocked(player):
 		return false
 	var gen := find_piece(player, PieceType.GENERAL)
 	if gen.is_empty() or Board.manhattan(gen.pos, throne) != 1:
@@ -657,7 +689,8 @@ func can_claim_throne(player: int) -> bool:
 
 
 ## §9.1: enemy Guards/Cannons that a soldier moving to empty node q would
-## encircle together with another friendly soldier at 90 degrees.
+## encircle together with another friendly soldier: at 90 degrees in v0.1,
+## at any angle (90° or 180°) with config.encircle_any_angle (v0.2).
 func encirclement_targets(player: int, mover_id: int, q: Vector3i) -> Array:
 	var out: Array = []
 	for t in Board.ortho_neighbors(q):
@@ -674,20 +707,23 @@ func encirclement_targets(player: int, mover_id: int, q: Vector3i) -> Array:
 			if partner.is_empty() or partner.id == mover_id or partner.owner != player \
 					or partner.type != PieceType.SOLDIER:
 				continue
-			if Board.axis_of(b - t) != mover_axis:
+			if config.encircle_any_angle or Board.axis_of(b - t) != mover_axis:
 				out.append(target.id)
 				break
 	return out
 
 
-## True when soldiers of `by_player` stand next to q on at least two axes.
+## True when soldiers of `by_player` encircle node q: on at least two axes in
+## v0.1, or any two of them orthogonally next to q in v0.2.
 func _is_encircled_node(by_player: int, q: Vector3i) -> bool:
 	var axes := {}
+	var count := 0
 	for n in Board.ortho_neighbors(q):
 		var pc := piece_at(n)
 		if not pc.is_empty() and pc.owner == by_player and pc.type == PieceType.SOLDIER:
 			axes[Board.axis_of(n - q)] = true
-	return axes.size() >= 2
+			count += 1
+	return count >= 2 if config.encircle_any_angle else axes.size() >= 2
 
 
 ## §7.2 attack matrix, orthogonal single attacks.
@@ -741,9 +777,12 @@ func _apply_move(a: Dictionary) -> void:
 	occupant[a.to] = pc.id
 	if a.encircle != -1:
 		var t: Dictionary = pieces[a.encircle]
+		if not silent and not _ctx.is_empty():
+			_ctx["encircle"] = _encircle_label(player, t.pos)
 		msg += "，包圍消滅 %s 的%s" % [Board.fmt(t.pos), TYPE_NAMES[t.type]]
 		_remove_piece(a.encircle)
 		removed = true
+	no_progress = 0 if removed else no_progress + 1
 	_log(msg + "。")
 	# §11.4 step 2: wins first.
 	if a.throne:
@@ -752,7 +791,6 @@ func _apply_move(a: Dictionary) -> void:
 	if _only_general_left(1 - player):
 		_end(player, Result.ELIMINATION, "%s只剩將。" % PLAYER_NAMES[1 - player])
 		return
-	no_progress = 0 if removed else no_progress + 1
 	current_player = 1 - player
 	_begin_turn()
 
@@ -815,6 +853,8 @@ func _check_endgame() -> void:
 
 func _advance_stage(reason: String) -> void:
 	stage += 1
+	if stage == Stage.SIEGE and not config.use_siege_stage:
+		stage = Stage.SUDDEN_DEATH
 	no_progress = 0
 	history.clear()
 	_log("破局：進入%s階段（%s）。" % [STAGE_NAMES[stage], reason])
@@ -966,7 +1006,36 @@ func _log(msg: String) -> void:
 		"count0": pieces_of(0).size(),
 		"count1": pieces_of(1).size(),
 		"text": msg,
+		"no_progress": no_progress,
+		"protected": [is_protected(find_piece(0, PieceType.GUARD)), is_protected(find_piece(1, PieceType.GUARD))],
+		"blocking": [throne_set and throne_blocked(1), throne_set and throne_blocked(0)],
+		"support": [throne_support(0), throne_support(1)] if throne_set else [-1, -1],
+		"encircle": c.get("encircle", ""),
 	})
+
+
+## "90°（2 兵）", "180°（2 兵）" or "90°+180°（3 兵）": how player's soldiers
+## surround the node t.
+func _encircle_label(player: int, t: Vector3i) -> String:
+	var dirs: Array = []
+	for n in Board.ortho_neighbors(t):
+		var pc := piece_at(n)
+		if not pc.is_empty() and pc.owner == player and pc.type == PieceType.SOLDIER:
+			dirs.append(n - t)
+	var has90 := false
+	var has180 := false
+	for i in dirs.size():
+		for j in range(i + 1, dirs.size()):
+			if dirs[i] == -dirs[j]:
+				has180 = true
+			else:
+				has90 = true
+	var kinds: Array = []
+	if has90:
+		kinds.append("90°")
+	if has180:
+		kinds.append("180°")
+	return "%s（%d 兵）" % ["+".join(kinds), dirs.size()]
 
 
 func _set_ctx(fields: Dictionary) -> void:

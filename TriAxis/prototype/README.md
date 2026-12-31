@@ -1,6 +1,11 @@
 # Triaxis Prototype (Godot 4)
 
-A local two-player (hot-seat) prototype of the Triaxis Standard v0.1 rules. The rules come from `../Triaxis_Game_Rulebook_v0.1.md`; rule interpretations are recorded in `../RULE_DECISIONS.md`.
+A local prototype of the Triaxis rules, for two players on one device or one player against the computer. It plays two rule sets, chosen on the start panel before each game:
+
+- **Standard v0.2 候選** (default): `../Triaxis_Game_Rulebook_v0.2.md`. Protection needs the General next to the Guard; any two soldiers next to a Guard or Cannon encircle it (90° or 180°); throne support is counted before the General steps in, with the General included; as in v0.1, the enemy Guard must be gone before the throne can be taken (designer decision C6; the rulebook's local Guard block is a switch that every preset leaves off); tie-break stages are Normal and Sudden Death, 20 quiet moves each.
+- **v0.1 對照**: `../Triaxis_Game_Rulebook_v0.1.md`, as the comparison baseline.
+
+Rule interpretations for both are recorded in `../RULE_DECISIONS.md`. Each v0.2 change is a separate switch in `rules/config.gd`; `Config.preset("v0.2")` turns them all on and `Config.new()` is the v0.1 baseline.
 
 Requires **Godot 4.5** (standard build, not .NET). Developed and tested with 4.5-stable.
 
@@ -36,7 +41,7 @@ The computer thinks on a worker thread, so the window stays responsive. It works
 
 ## Export a game record
 
-"匯出 CSV" (next to 重新開始) and "匯出本局紀錄（CSV）" (on the end screen) save the game so far as a CSV file. There is one row per line of the game log, with columns for move number, phase, stage, side, action, bid amount, piece, from, to, removed pieces, piece counts and the log text. The file is UTF-8 with a BOM, so Excel shows the Chinese text correctly. Secret appointments are written only after they are revealed.
+"匯出 CSV" (next to 重新開始) and "匯出本局紀錄（CSV）" (on the end screen) save the game so far as a CSV file. There is one row per line of the game log, with columns for move number, phase, stage, side, action, bid amount, piece, from, to, removed pieces, piece counts and the log text, followed by analysis columns: rules version, match setup, no-progress count, Guard protection and throne block per side, throne support per side, encirclement angle and the result. The file is UTF-8 with a BOM, so Excel shows the Chinese text correctly. Secret appointments are written only after they are revealed.
 
 ## Test
 
@@ -51,6 +56,14 @@ The command exits with 0 when every test passes. Tests cover each rule-correctne
 ```
 godot --path TriAxis/prototype --script res://tests/ui_smoke.gd -- <screenshot_dir>
 ```
+
+## Compare rule sets
+
+```
+godot --headless --path TriAxis/prototype --script res://tests/balance_bench.gd -- 40 1
+```
+
+Plays computer-vs-computer games under v0.1 and v0.2 with fixed seeds (here 40 games each at Normal level) and prints result types, game length, quiet runs, how often Sudden Death is reached and 180° encirclements.
 
 ## Layout
 

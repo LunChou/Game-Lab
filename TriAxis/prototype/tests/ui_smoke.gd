@@ -184,12 +184,14 @@ func _run() -> void:
 	var formation_ok: bool = target_count == 2 and marked == "formation" and ui.hint.begins_with("三兵連線") \
 		and g.piece_at(Vector3i(0, 0, -1)).is_empty()
 
-	# Throne hint: General next to a corner throne with only one supporter.
+	# Throne hint (v0.2 rules, which the last game used): the General alone next
+	# to a corner throne counts 1 of the 2 supporters it needs.
 	ui._restart()
 	ui.started = true
 	ui.set_view_3d(true)
+	print("rules for throne checks: ", g.config.version)
 	g.setup_position(Game.Phase.COMBAT, [
-		[0, Game.PieceType.GENERAL, Vector3i(0, 1, 1)], [0, Game.PieceType.SOLDIER, Vector3i(1, 0, 1)],
+		[0, Game.PieceType.GENERAL, Vector3i(0, 1, 1)], [0, Game.PieceType.SOLDIER, Vector3i(0, 0, 1)],
 		[0, Game.PieceType.SOLDIER, Vector3i(-1, -1, -1)],
 		[1, Game.PieceType.GENERAL, Vector3i(-1, -1, 0)], [1, Game.PieceType.SOLDIER, Vector3i(-1, 0, -1)],
 	], {"to_move": 0, "throne": Vector3i(1, 1, 1)})
@@ -201,7 +203,7 @@ func _run() -> void:
 	# Bring the second supporter: now the throne is claimable.
 	g.setup_position(Game.Phase.COMBAT, [
 		[0, Game.PieceType.GENERAL, Vector3i(0, 1, 1)], [0, Game.PieceType.SOLDIER, Vector3i(1, 0, 1)],
-		[0, Game.PieceType.SOLDIER, Vector3i(1, 1, 0)],
+		[0, Game.PieceType.SOLDIER, Vector3i(-1, -1, -1)],
 		[1, Game.PieceType.GENERAL, Vector3i(-1, -1, 0)], [1, Game.PieceType.SOLDIER, Vector3i(-1, 0, -1)],
 	], {"to_move": 0, "throne": Vector3i(1, 1, 1)})
 	ui._clear_selection()
@@ -209,7 +211,22 @@ func _run() -> void:
 	var claim_hint: String = ui.hint
 	print("throne hint (2/2): ", claim_hint)
 	await _shot("14_throne_claimable")
-	var ok: bool = throne_hint.contains("1 / 2") and claim_hint.begins_with("可奪王座") and formation_ok
+	# A living Blue Guard blocks Red (v0.2 keeps "the Guard must fall first").
+	g.setup_position(Game.Phase.COMBAT, [
+		[0, Game.PieceType.GENERAL, Vector3i(0, 1, 1)], [0, Game.PieceType.SOLDIER, Vector3i(1, 0, 1)],
+		[0, Game.PieceType.SOLDIER, Vector3i(-1, -1, -1)],
+		[1, Game.PieceType.GUARD, Vector3i(1, 1, 0)], [1, Game.PieceType.GENERAL, Vector3i(1, 0, 0)],
+		[1, Game.PieceType.SOLDIER, Vector3i(-1, 0, -1)],
+	], {"to_move": 0, "throne": Vector3i(1, 1, 1)})
+	ui._clear_selection()
+	ui._on_cell_clicked(Vector3i(0, 1, 1))
+	var block_hint: String = ui.hint
+	print("throne hint (blocked): ", block_hint)
+	await _shot("14b_throne_blocked")
+	ui._clear_selection()
+	ui._on_cell_clicked(Vector3i(0, 1, 1))
+	var ok: bool = throne_hint.contains("1 / 2") and claim_hint.begins_with("可奪王座") and formation_ok \
+		and block_hint.contains("敵方士仍在場")
 	if not ok:
 		push_error("formation or throne hint check failed")
 		quit(1)

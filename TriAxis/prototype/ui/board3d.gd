@@ -607,7 +607,7 @@ func _repaint() -> void:
 	show_state(_state)
 
 
-## state: Vector3i -> {owner, type, highlight, throne, protected, forbidden}
+## state: Vector3i -> {owner, type, highlight, throne, protected, blocking, forbidden}
 func show_state(state: Dictionary) -> void:
 	_state = state
 	var pal := Palette.colors()
@@ -656,6 +656,9 @@ func show_state(state: Dictionary) -> void:
 		var tag_color: Color = pal.protect
 		if prot:
 			tag = "保"
+		if s.get("blocking", false):
+			tag = "保封"
+			tag_color = pal.brass
 		if s.get("forbidden", false):
 			tag = "禁"
 			tag_color = Color("#B9A8D3")

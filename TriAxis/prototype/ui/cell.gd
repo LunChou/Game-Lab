@@ -15,6 +15,8 @@ var owner_id := -1
 var piece_type := -1
 var is_throne := false
 var is_protected := false
+## v0.2: the Guard here blocks the enemy's throne.
+var is_blocking := false
 var forbidden_center := false
 
 
@@ -63,6 +65,8 @@ func _draw() -> void:
 		draw_string(font, center + Vector2(-w / 2.0, fs * 0.36), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 		if is_protected:
 			draw_string(font, r.position + Vector2(r.size.x - 22, 20), "保", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pal.protect)
+		if is_blocking:
+			draw_string(font, r.position + Vector2(r.size.x - 22, 40), "封", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pal.brass)
 	elif highlight == "move":
 		draw_circle(center, 10, pal.move)
 	elif highlight == "formation":

@@ -1,5 +1,15 @@
 ## Tunable prototype parameters (rulebook §12). Both sides always share one config.
+##
+## Config.new() is the v0.1 baseline (rulebook v0.1 plus decisions C1–C5).
+## Config.preset("v0.2") is the Standard v0.2 test candidate (rulebook v0.2 §0).
+## Each v0.2 change is its own switch, so single changes can be tested alone.
 extends RefCounted
+
+const VERSIONS := ["v0.2", "v0.1"]
+const VERSION_NAMES := {"v0.2": "Standard v0.2 候選", "v0.1": "v0.1 對照"}
+
+## Which preset this config came from; written to game records and CSV.
+var version := "v0.1"
 
 ## Pieces each side places during deployment. The first placement is always the cannon.
 var cannons_per_side := 1
@@ -15,6 +25,27 @@ var weight_soldier := 1
 var weight_cannon := 2
 var weight_guard := 3
 
+## §9 encirclement angle. false (v0.1): the two soldiers must sit on
+## different axes (90°). true (v0.2): any two soldiers orthogonally next to
+## the target count, so 180° also works. The same rule decides which nodes a
+## Guard or Cannon may not enter.
+var encircle_any_angle := false
+
+## §10.1 throne support. false (v0.1): counted after the General steps in, so
+## only other friendly pieces count. true (v0.2): counted before the move,
+## with the General itself included.
+var throne_support_includes_general := false
+
+## §10.1 Guard blocking the enemy throne. false (v0.1, and the v0.2 preset by
+## the designer's decision): any living enemy Guard blocks. true (rulebook
+## v0.2 proposal, off in every preset): only an enemy Guard that is
+## orthogonally next to the throne and protected in the current stage blocks.
+var guard_blocks_only_adjacent_protected := false
+
+## §11.2 tie-break stages. true (v0.1): Normal → Siege → Sudden Death.
+## false (v0.2): Normal → Sudden Death, with no Siege stage.
+var use_siege_stage := true
+
 ## Guard protection range per tie-break stage (§8, §11.2). -1 means no protection.
 var protection_normal := 2
 var protection_siege := 1
@@ -27,6 +58,23 @@ var no_progress_sudden_death := 20
 
 ## A move may not create the Nth occurrence of an equivalent state (§11.1).
 var forbidden_repetition := 3
+
+
+## A config for a rules version: "v0.1" (baseline) or "v0.2" (test candidate).
+static func preset(name: String) -> RefCounted:
+	var c = load("res://rules/config.gd").new()
+	c.version = name
+	if name == "v0.2":
+		c.protection_normal = 1
+		c.encircle_any_angle = true
+		c.throne_support_includes_general = true
+		# Rulebook v0.2 proposes a local Guard block; the designer kept the
+		# v0.1 rule instead (2026-12-31): the enemy Guard must be gone first.
+		c.guard_blocks_only_adjacent_protected = false
+		c.use_siege_stage = false
+		c.no_progress_normal = 20
+		c.no_progress_sudden_death = 20
+	return c
 
 
 func placements_per_side() -> int:

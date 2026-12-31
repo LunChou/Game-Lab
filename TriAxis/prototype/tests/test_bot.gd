@@ -21,10 +21,10 @@ func _make_bot(level: int, seed_value: int) -> Bot:
 
 ## Play one full game. bots[pl] is a Bot or null (null = uniformly random).
 ## Returns the finished game, or null after recording a failure.
-func _play(bots: Array, seed_value: int, label: String) -> Game:
+func _play(bots: Array, seed_value: int, label: String, cfg: Config = null) -> Game:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var g := Game.new(_fast_config())
+	var g := Game.new(cfg if cfg != null else _fast_config())
 	g.new_game(rng.randi_range(0, 1))
 	var steps := 0
 	while not g.is_over() and steps < 1500:
@@ -171,3 +171,54 @@ func test_normal_beats_random() -> void:
 	print("         normal vs random: %d / %d wins" % [wins, games])
 	check(wins >= games - 1, "normal wins nearly every game against random play (%d / %d)" % [wins, games])
 	done()
+
+
+# --------------------------------------------------------------------------
+# Standard v0.2 candidate rules
+# --------------------------------------------------------------------------
+
+func test_every_level_plays_legal_v02_games() -> void:
+	for level in [Bot.Level.EASY, Bot.Level.NORMAL, Bot.Level.HARD]:
+		var bots := [null, null]
+		bots[level % 2] = _make_bot(level, 200 + level)
+		var g := _play(bots, 900 + level, "v0.2 level %d" % level, Config.preset("v0.2") as Config)
+		check(g != null, "v0.2 level %d game completed" % level)
+	done()
+
+
+func test_every_level_takes_a_v02_throne_win() -> void:
+	# The enemy Guard is gone, and the General itself counts as one of the two
+	# supporters.
+	for level in [Bot.Level.EASY, Bot.Level.NORMAL, Bot.Level.HARD]:
+		var g := combat([
+			[P0, GENERAL, v(0, 1, 1)], [P0, SOLDIER, v(1, 0, 1)], [P0, SOLDIER, v(-1, -1, -1)],
+			[P1, GENERAL, v(1, 1, 0)], [P1, SOLDIER, v(-1, -1, 0)], [P1, SOLDIER, v(-1, 1, -1)],
+		], v(1, 1, 1), P0, Game.Stage.NORMAL, Config.preset("v0.2") as Config)
+		var a: Dictionary = _make_bot(level, 5).choose(g.clone(P0), P0)
+		check(a.get("throne", false), "v0.2 level %d plays the winning throne move" % level)
+	done()
+
+
+func test_stronger_levels_keep_a_local_throne_block() -> void:
+	# With the rulebook's local-block switch on (off in every preset), Red's
+	# Guard blocks Blue's throne only while it stays next to the throne and
+	# protected. Moving the Guard or the General away would let Blue win.
+	var cfg := Config.preset("v0.2") as Config
+	cfg.guard_blocks_only_adjacent_protected = true
+	for level in [Bot.Level.NORMAL, Bot.Level.HARD]:
+		var g := combat([
+			[P0, GUARD, v(1, 1, 0)], [P0, GENERAL, v(1, 0, 0)],
+			[P0, SOLDIER, v(-1, -1, -1)], [P0, SOLDIER, v(-1, 1, -1)],
+			[P1, GENERAL, v(0, 1, 1)], [P1, SOLDIER, v(-1, 0, 1)], [P1, SOLDIER, v(1, 0, 1)],
+			[P1, GUARD, v(-1, -1, 1)], [P1, SOLDIER, v(0, 0, 1)],
+		], v(1, 1, 1), P0, Game.Stage.NORMAL, cfg)
+		check(g.throne_blocked(P1), "setup: Red's Guard blocks")
+		check(g.throne_support(P1) >= g.support_needed(), "setup: Blue has the support it needs")
+		for s in 3:
+			var a: Dictionary = _make_bot(level, 60 + s).choose(g.clone(P0), P0)
+			var c := g.clone()
+			c.apply_trusted(a)
+			check(not c.basic_combat_actions(P1).any(func(x): return x.throne),
+				"v0.2 level %d seed %d keeps Blue off the throne (chose %s)" % [level, s, str(a)])
+	done()
+
