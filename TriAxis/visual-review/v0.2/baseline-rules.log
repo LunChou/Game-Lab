@@ -1,0 +1,74 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+ERROR: Failed to read the root certificate store.
+   at: get_system_ca_certificates (platform\windows\os_windows.cpp:2647)
+  ok   test_board.test_node_counts_by_type
+  ok   test_board.test_lines
+  ok   test_board.test_directions
+  ok   test_deployment.test_cannon_first_then_soldiers_alternating
+  ok   test_deployment.test_centre_and_occupied_nodes_forbidden
+  ok   test_deployment.test_two_corners_stay_empty
+  ok   test_deployment.test_formation_attack_is_mandatory
+  ok   test_deployment.test_cannon_does_not_form_lines
+  ok   test_deployment.test_diagonal_lines_do_not_count
+  ok   test_deployment.test_formation_targets_any_enemy_soldier
+  ok   test_deployment.test_formation_needs_a_completed_line_for_any_target
+  ok   test_deployment.test_formation_adjacent_only_variant
+  ok   test_deployment.test_two_lines_union_but_one_capture
+  ok   test_deployment.test_full_deployment_random_games
+  ok   test_appointment_auction.test_appointment_is_secret_then_simultaneous
+  ok   test_appointment_auction.test_appointment_rejects_invalid_choices
+  ok   test_appointment_auction.test_bid_must_exceed_and_be_exactly_payable
+  ok   test_appointment_auction.test_pass_then_bid_then_respond
+  ok   test_appointment_auction.test_double_pass_uses_centre_throne
+  ok   test_appointment_auction.test_payment_must_be_exact_and_exclude_general
+  ok   test_appointment_auction.test_sacrificed_guard_and_turn_order
+  ok   test_appointment_auction.test_freed_corner_can_be_throne
+  ok   test_appointment_auction.test_paying_down_to_general_loses
+  ok   test_appointment_auction.test_auction_can_trigger_general_guard_endgame
+  ok   test_combat.test_orthogonal_moves_only
+  ok   test_combat.test_cannon_captures_diagonally_only
+  ok   test_combat.test_cannot_capture_own_pieces_or_generals
+  ok   test_combat.test_soldier_takes_soldiers_only
+  ok   test_combat.test_protection_distance
+  ok   test_combat.test_protection_ignores_blocking_pieces
+  ok   test_combat.test_encirclement_removes_protected_guard
+  ok   test_combat.test_encirclement_at_180_degrees_fails
+  ok   test_combat.test_encirclement_cannon_vertical_partner
+  ok   test_combat.test_existing_encirclement_does_not_kill
+  ok   test_combat.test_multiple_encirclements_remove_one
+  ok   test_combat.test_capture_does_not_chain_into_encirclement
+  ok   test_combat.test_guard_and_cannon_cannot_enter_encircled_node
+  ok   test_combat.test_capture_landing_inside_encirclement_forbidden
+  ok   test_combat.test_throne_entry
+  ok   test_combat.test_protection_decays_by_stage
+  ok   test_victory.test_corner_throne_sovereignty
+  ok   test_victory.test_vacated_square_does_not_count
+  ok   test_victory.test_throne_support_count
+  ok   test_victory.test_enemy_guard_blocks_sovereignty
+  ok   test_victory.test_centre_throne_needs_four
+  ok   test_victory.test_win_beats_draw_threshold
+  ok   test_victory.test_elimination_on_capture
+  ok   test_victory.test_containment_at_start_of_turn
+  ok   test_victory.test_stuck_general_is_not_containment
+  ok   test_victory.test_encircled_squares_count_toward_containment
+  ok   test_victory.test_general_guard_endgame_at_start
+  ok   test_victory.test_general_guard_endgame_after_capture
+  ok   test_tiebreak.test_third_repetition_forbidden
+  ok   test_tiebreak.test_swapping_identical_soldiers_is_same_state
+  ok   test_tiebreak.test_unavoidable_repetition_advances_stage
+  ok   test_tiebreak.test_unavoidable_repetition_in_sudden_death_draws
+  ok   test_tiebreak.test_no_progress_stages_then_draw
+  ok   test_tiebreak.test_capture_resets_counter_but_not_decay
+  ok   test_full_games.test_random_full_games
+  ok   test_bot.test_every_level_plays_legal_full_games
+  ok   test_bot.test_bot_vs_bot_games_finish
+  ok   test_bot.test_every_level_takes_a_throne_win
+  ok   test_bot.test_stronger_levels_stop_a_throne_threat
+  ok   test_bot.test_hard_keeps_its_guard_shielded
+  ok   test_bot.test_stronger_levels_take_free_material
+  ok   test_bot.test_appointment_never_uses_the_opponents_secret
+         normal vs random: 6 / 6 wins
+  ok   test_bot.test_normal_beats_random
+
+67 tests, 67 passed, 0 failed

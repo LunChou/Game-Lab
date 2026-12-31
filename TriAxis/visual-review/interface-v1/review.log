@@ -1,0 +1,12 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+OpenGL API 4.6 (Core Profile) Mesa 26.3.0-devel (git-e3fc7749c6) - Compatibility - Using Device: Microsoft - D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)
+
+PASS: Fullscreen hides interface
+PASS: Exit and menu remain accessible
+PASS: Menu can be reopened
+PASS: Private handoff covers fullscreen controls
+PASS: Escape restores original window mode
+PASS: Game and orbit survive toggling
+PASS: Escape does not dismiss private handoff
+PASS: 2D remains available
+Interface review failures: 0

@@ -1,0 +1,562 @@
+--- a/TriAxis/prototype/ui/board3d.gd
++++ b/TriAxis/prototype/ui/board3d.gd
+@@ -10,6 +10,7 @@
+ const Board = preload("res://rules/board.gd")
+ const Palette = preload("res://ui/palette.gd")
+ const SKY_SHADER = preload("res://ui/valley_sky.gdshader")
++const PieceVisual = preload("res://ui/piece_visual.gd")
+ 
+ signal clicked(p: Vector3i)
+ 
+@@ -19,7 +20,7 @@
+ const GUARD := 2
+ const GENERAL := 3
+ ## Outer radius of each piece type; sizes alone already tell the roles apart.
+-const RADIUS := [0.15, 0.19, 0.22, 0.27]
++const RADIUS = PieceVisual.RADIUS
+ const LAYER_NAMES := {1: "上層 z=+1", 0: "中層 z=0", -1: "下層 z=-1"}
+ 
+ const SPACING := 1.0
+@@ -309,58 +310,12 @@
+ 	return parts
+ 
+ 
+-## Omnidirectional pieces (§3): spheres that differ in size, shells and core.
++## Reusable v0.2 jade / glass / aged-gold visuals; display types only.
+ func _build_piece_types(parent: Node3D) -> Array:
+ 	var types: Array = []
+-	# Soldier — Keystone: small, plain, opaque.
+-	var s := {"node": Node3D.new(), "layers": []}
+-	_add_layer(s, RADIUS[SOLDIER], "body", 1.0, 0)
+-	types.append(s)
+-	# Cannon — Energy Core: bright core inside thin layered shells.
+-	var c := {"node": Node3D.new(), "layers": []}
+-	_add_layer(c, 0.085, "core_glow", 1.0, 0)
+-	_add_layer(c, 0.145, "shell", 0.22, 1)
+-	_add_layer(c, RADIUS[CANNON], "shell", 0.28, 2)
+-	types.append(c)
+-	# Guard — Sanctuary Orb: thick clear shell around a solid core.
+-	var g := {"node": Node3D.new(), "layers": []}
+-	_add_layer(g, 0.115, "body", 1.0, 0)
+-	_add_layer(g, RADIUS[GUARD], "shell_thick", 0.42, 2)
+-	types.append(g)
+-	# General — Sovereign Core: largest, concentric shells, brass core.
+-	var n := {"node": Node3D.new(), "layers": []}
+-	_add_layer(n, 0.135, "brass", 1.0, 0)
+-	_add_layer(n, 0.2, "shell", 0.4, 1)
+-	_add_layer(n, RADIUS[GENERAL], "shell", 0.24, 2)
+-	types.append(n)
+-	for t in types:
+-		parent.add_child(t.node)
++	for type in 4:
++		types.append(PieceVisual.build(parent, type))
+ 	return types
+-
+-
+-func _add_layer(t: Dictionary, r: float, kind: String, alpha: float, order: int) -> void:
+-	var m := StandardMaterial3D.new()
+-	match kind:
+-		"body":
+-			m.roughness = 0.38
+-		"core_glow":
+-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+-		"brass":
+-			m.metallic = 0.85
+-			m.roughness = 0.28
+-			m.emission_enabled = true
+-			m.emission_energy_multiplier = 0.25
+-		"shell", "shell_thick":
+-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+-			m.roughness = 0.12
+-			m.rim_enabled = true
+-			m.rim = 0.6 if kind == "shell_thick" else 0.35
+-			m.rim_tint = 0.3
+-			# Outer shells draw after inner ones so the nesting reads correctly.
+-			m.render_priority = order
+-	var mi := _mesh(_sphere(r), m)
+-	t.node.add_child(mi)
+-	t.layers.append({"mesh": mi, "mat": m, "kind": kind, "alpha": alpha})
+ 
+ 
+ func _build_toolbar() -> void:
+@@ -726,25 +681,7 @@
+ 		t.node.visible = i == type
+ 		if i != type:
+ 			continue
+-		for layer in t.layers:
+-			var m: StandardMaterial3D = layer.mat
+-			var a: float = layer.alpha * alpha
+-			match layer.kind:
+-				"body":
+-					m.albedo_color = Color(team, a)
+-					m.roughness = clampf(0.38 + roughness_shift, 0.05, 1.0)
+-				"core_glow":
+-					m.albedo_color = Color(team.lightened(0.6), a)
+-				"brass":
+-					m.albedo_color = Color(pal.brass, a)
+-					m.emission = pal.brass
+-				_:
+-					m.albedo_color = Color(team.lightened(0.15), a)
+-					m.roughness = clampf(0.12 + roughness_shift * 0.5, 0.02, 1.0)
+-			var opaque_kind: bool = layer.kind in ["body", "core_glow", "brass"]
+-			if opaque_kind:
+-				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if a < 1.0 \
+-					else BaseMaterial3D.TRANSPARENCY_DISABLED
++		PieceVisual.paint(t, team, pal.brass, alpha, roughness_shift)
+ 	var mark: Sprite3D = parts.mark
+ 	mark.visible = team_mark == "ring"
+ 	if mark.visible:
+--- a/TriAxis/prototype/ui/main.gd
++++ b/TriAxis/prototype/ui/main.gd
+@@ -273,7 +273,7 @@
+ const LEGEND_COMMON := "將 General　士 Guard　兵 Soldier　炮 Cannon　　赤方＝赤玉色　青方＝青玉色\n"
+ const LEGEND_2D := "象牙框＝已選取　藕紫框＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅框＝可吃子　橙框＝連線／包圍目標　青綠框＝可點選　古銅框＝王座　保＝士受將保護\n" + \
+ 	"每層以 x 為橫軸（左 -1 → 右 +1）、y 為縱軸（上 +1 → 下 -1）；同一 (x,y) 在相鄰層亦為正交相鄰。"
+-const LEGEND_3D := "棋子皆為球形：兵＝小實心球　炮＝發光核心＋薄殼　士＝厚透明護殼＋內核　將＝最大、多層同心殼＋古銅核心\n" + \
++const LEGEND_3D := "玉石・玻璃・古金：兵＝實心玉石、無金邊　炮＝小亮核心、細金邊　士＝深玉核心、厚單金邊　將＝最大、雙金邊\n" + \
+ 	"光暈：象牙＝已選取　藕紫＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅＝可吃子　橙＝連線／包圍目標　青綠＝可點選　古銅雙環＝王座　玉綠光環＝士受將保護\n" + \
+ 	"左鍵點選、拖曳旋轉（可從下方仰視）、滾輪縮放；「等角」固定視角；「層距」拉開三層；「顯示 上/中/下」只操作單一層；擋住目標的棋子會自動變淡。"
+ 
+--- a/TriAxis/prototype/README.md
++++ b/TriAxis/prototype/README.md
+@@ -14,7 +14,9 @@
+ 
+ The board opens in a **3D view**: left click picks a node, left or right drag orbits the camera, and the wheel zooms. "層距" pulls the layers apart and "顯示 上/中/下" makes one layer solid and clickable, so the centre node is easy to reach. The camera can also look up from below, and "等角" snaps to an isometric view. A piece that hides the hovered or selected node fades out.
+ 
+-The look follows `../Triaxis_Art_Direction_and_Visual_Design_v0.1.md`. The two sides are 赤方 (red jade, player 0) and 青方 (teal jade, player 1). Every piece is a sphere, and the type shows in its size and layers: soldier = small solid ball; cannon = glowing core in thin shells; guard = thick clear shell around a core; general = the largest, with concentric shells around a brass core. The lattice is floating brass, and the throne is a brass gimbal. The backdrop is a procedural ink-wash valley.
++The look follows `../Triaxis_Art_Direction_and_Visual_Design_v0.1.md`, with pieces upgraded to `../Triaxis_Piece_Design_Technical_Specification_v0.2.md`. The two sides are 赤方 (red jade, player 0) and 青方 (teal jade, player 1). Every piece is a sphere: soldier = polished solid jade without gold; cannon = small bright core, thin glass and fine gold inlay; guard = dark jade, thick glass and one broad gold inlay; general = the largest jade core with glass and two concentric gold inlays. The lattice is floating brass, and the throne is a brass gimbal. The backdrop is a procedural ink-wash valley.
++
++The v0.2 materials were verified on **Godot 4.8 / Compatibility**. They use shared sphere geometry, object-space mineral noise, one glass shell per non-soldier, and view-normal gold bands that stay concentric when orbiting. Glass uses a Fresnel/reflection approximation, without screen refraction or bloom. Sizes, core ratios, glass opacity and inlay widths are centralized in `ui/piece_visual.gd`; materials are in `piece_jade.gdshader` and `piece_glass.gdshader`. See [visual review and limitations](../visual-review/v0.2/REVIEW.md).
+ 
+ The right panel has display settings: 陣營辨識 (ring, brightness or colour only, so sides are not told apart by colour alone), 棋子文字 (piece glyphs), 高對比配色 (high contrast) and 減少動態 (reduced motion).
+ 
+@@ -55,6 +57,7 @@
+ | `rules/game.gd` | The rules engine: phases, legal actions, captures, encirclement, auction, victory checks, tie-break stages. Has no dependency on Node or the UI. |
+ | `ui/main.gd`, `ui/cell.gd`, `ui/board3d.gd` | Hot-seat UI. Reads `legal_actions()` and calls `apply()` / `submit_appointment()`. Contains no rule logic. |
+ | `ui/palette.gd`, `ui/valley_sky.gdshader` | Shared colour palette (normal and high contrast) and the procedural valley backdrop shader. |
++| `ui/piece_visual.gd`, `ui/piece_*.gdshader` | Reusable jade/glass/gold piece visuals, shared geometry, instance-specific material fades and colour. |
+ | `ai/bot.gd` | Computer opponent (Easy / Normal / Hard). Uses only the engine's public queries, `clone()` and `apply_trusted()`. |
+ | `tests/` | Headless rule tests and the UI smoke test. |
+ 
+@@ -70,3 +73,13 @@
+ ```
+ 
+ Each combat action is a fully resolved move: `{type: "move", piece, to, capture, encircle, throne}`. A move that has several possible encirclement targets appears once per target, so a UI never has to resolve a rule itself.
++
++## Piece visual review
++
++Run the display-only fixture with a rendering window to save four board angles, layer/state checks, eight-role comparisons, high contrast, grayscale and the supplied reference side by side:
++
++```
++godot --path TriAxis/prototype --script res://tests/visual_review.gd -- <output_directory>
++```
++
++It uses production visuals and lighting, checks node picking and material fading, and does not instantiate or change game rules. The reference comparison loads `../ChatGPT Image Dec 24, 2026, 03_57_36 PM.png` directly.
+--- a/TriAxis/CHANGELOG.md
++++ b/TriAxis/CHANGELOG.md
+@@ -9,6 +9,16 @@
+ ---
+ 
+ ## 2026-12-24
++
++### 棋子材質 v0.2：玉石・玻璃・古金
++
++- 依使用者提供的 `ChatGPT Image Dec 24, 2026, 03_57_36 PM.png` 與棋子技術規格 v0.2，局部更新 3D 棋子外觀。
++- 將為雙古金邊、士為厚單金邊、炮為細金邊及小亮核心、兵為無金邊的實心玉石；將的核心改為陣營色玉石。
++- 新增 `ui/piece_visual.gd` 統一管理角色比例及材質參數，使用共用球體幾何與獨立材質。新增玉石與玻璃 shader；同心金邊使用球面觀看法線與倒角光照，玻璃採單球殼及簡化反射。
++- `ui/board3d.gd` 僅替換棋子建立／上色入口；`ui/main.gd` 僅更新 3D 圖例文字。陣營標示、高對比、文字開關、選取／保護、分層與遮擋淡化沿用既有流程。
++- 新增 `tests/visual_review.gd`：雙陣營八角色、多角度、灰階／高對比與參考圖對照；驗證 27 點可選及材質淡化還原。
++- 本機 Godot 4.8 / Compatibility：修改前後規則與 AI 測試均為 **67/67**；修改前後 UI smoke 均完成雙人及電腦對局，27/27 節點可選；新增視覺檢查 0 failures。
++- 詳見 [截圖、參數及限制](visual-review/v0.2/REVIEW.md)。採用反射近似，尚未達到概念圖的真實環境倒影與玻璃折射；觸控、低階硬體效能及 Godot 4.5 尚未複驗。
+ 
+ ### 依美術指引調整畫面（Art Direction v0.1，P0 + P1）
+ 
+--- /dev/null
++++ b/TriAxis/prototype/ui/piece_visual.gd
+@@ -0,0 +1,74 @@
++## Jade / glass / aged gold, Piece Design v0.2. Presentation only.
++## One shared sphere mesh; each instance owns its materials so fades stay local.
++extends RefCounted
++
++const JADE = preload("res://ui/piece_jade.gdshader")
++const GLASS = preload("res://ui/piece_glass.gdshader")
++## Suggested diameters × 1.2 for readability at the existing camera distance.
++const RADIUS := [0.156, 0.192, 0.204, 0.252]
++## Order is Soldier, Cannon, Guard, General (same public display types as board3d).
++const STYLE := [
++	{"core": 1.0, "shade": 1.0, "glow": 0.0, "rough": 0.30},
++	{"core": 0.36, "shade": 1.0, "glow": 0.7, "rough": 0.23,
++		"opacity": 0.13, "edge": 0.28, "glass_rough": 0.09,
++		"rings": Vector2(0.70, -1.0), "width": 0.028},
++	{"core": 0.52, "shade": 0.72, "glow": 0.0, "rough": 0.34,
++		"opacity": 0.23, "edge": 0.43, "glass_rough": 0.18,
++		"rings": Vector2(0.70, -1.0), "width": 0.068},
++	{"core": 0.64, "shade": 0.90, "glow": 0.0, "rough": 0.28,
++		"opacity": 0.18, "edge": 0.36, "glass_rough": 0.12,
++		"rings": Vector2(0.60, 0.79), "width": 0.052},
++]
++
++static var _sphere: SphereMesh
++
++
++static func build(parent: Node3D, type: int) -> Dictionary:
++	if _sphere == null:
++		_sphere = SphereMesh.new()
++		_sphere.radius = 1.0
++		_sphere.height = 2.0
++		_sphere.radial_segments = 64
++		_sphere.rings = 32
++	var style: Dictionary = STYLE[type]
++	var visual := {"node": Node3D.new(), "layers": [], "type": type}
++	parent.add_child(visual.node)
++	var core := ShaderMaterial.new()
++	core.shader = JADE
++	core.set_shader_parameter("jade_roughness", style.rough)
++	core.set_shader_parameter("core_glow", style.glow)
++	core.set_shader_parameter("shade", style.shade)
++	_add(visual, core, RADIUS[type] * style.core)
++	if type != 0:
++		var shell := ShaderMaterial.new()
++		shell.shader = GLASS
++		# All cores first, then shells. Depth testing remains enabled.
++		shell.render_priority = 1
++		shell.set_shader_parameter("face_opacity", style.opacity)
++		shell.set_shader_parameter("edge_opacity", style.edge)
++		shell.set_shader_parameter("glass_roughness", style.glass_rough)
++		shell.set_shader_parameter("inlay_radii", style.rings)
++		shell.set_shader_parameter("inlay_width", style.width)
++		_add(visual, shell, RADIUS[type])
++	return visual
++
++
++static func _add(visual: Dictionary, material: ShaderMaterial, radius: float) -> void:
++	var mesh := MeshInstance3D.new()
++	mesh.mesh = _sphere
++	mesh.material_override = material
++	mesh.scale = Vector3.ONE * radius
++	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	visual.node.add_child(mesh)
++	visual.layers.append({"mesh": mesh, "mat": material})
++
++
++static func paint(visual: Dictionary, team: Color, gold: Color, opacity: float,
++		roughness_shift: float = 0.0) -> void:
++	for layer in visual.layers:
++		var material: ShaderMaterial = layer.mat
++		material.set_shader_parameter("team_color", team)
++		material.set_shader_parameter("visibility", opacity)
++		material.set_shader_parameter("roughness_shift", roughness_shift)
++		if material.shader == GLASS:
++			material.set_shader_parameter("gold_color", gold)
+--- /dev/null
++++ b/TriAxis/prototype/ui/piece_jade.gdshader
+@@ -0,0 +1,46 @@
++shader_type spatial;
++render_mode blend_mix, depth_prepass_alpha, cull_back, diffuse_burley, specular_schlick_ggx;
++
++uniform vec4 team_color : source_color = vec4(0.28, 0.62, 0.61, 1.0);
++uniform float visibility : hint_range(0.0, 1.0) = 1.0;
++uniform float jade_roughness = 0.30;
++uniform float roughness_shift = 0.0;
++uniform float shade = 1.0;
++uniform float core_glow = 0.0;
++varying vec3 local_position;
++
++float hash3(vec3 p) {
++	p = fract(p * 0.1031);
++	p += dot(p, p.yzx + 33.33);
++	return fract((p.x + p.y) * p.z);
++}
++
++float mineral(vec3 p) {
++	vec3 i = floor(p);
++	vec3 f = fract(p);
++	f = f * f * (3.0 - 2.0 * f);
++	return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x),
++		mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
++		mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
++		mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
++}
++
++void vertex() {
++	local_position = VERTEX;
++}
++
++void fragment() {
++	// Object-space mineral clouds: no UV seams, symbols or animated texture crawl.
++	float cloud = mineral(local_position * 3.1 + vec3(7.1, 2.8, 4.6));
++	float grain = mineral(local_position * 12.0 + vec3(cloud * 1.4));
++	float pattern = cloud * 0.82 + grain * 0.18;
++	vec3 jade = team_color.rgb * shade * mix(0.42, 0.72, pattern);
++	float facing = max(dot(normalize(NORMAL), normalize(VIEW)), 0.0);
++	ALBEDO = mix(jade, team_color.rgb * 0.65 + vec3(0.3), core_glow * 0.35);
++	ROUGHNESS = clamp(jade_roughness + roughness_shift + (pattern - 0.5) * 0.06, 0.16, 0.7);
++	METALLIC = 0.0;
++	SPECULAR = 0.48;
++	// Only the cannon has emission, concentrated in its small core, with no bloom dependency.
++	EMISSION = core_glow * (team_color.rgb * 0.8 + vec3(0.65)) * (0.18 + 1.5 * pow(facing, 5.0));
++	ALPHA = visibility;
++}
+--- /dev/null
++++ b/TriAxis/prototype/ui/piece_glass.gdshader
+@@ -0,0 +1,69 @@
++shader_type spatial;
++render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
++
++uniform vec4 team_color : source_color = vec4(0.28, 0.62, 0.61, 1.0);
++uniform vec4 gold_color : source_color = vec4(0.78, 0.64, 0.42, 1.0);
++uniform float visibility : hint_range(0.0, 1.0) = 1.0;
++uniform float face_opacity = 0.18;
++uniform float edge_opacity = 0.36;
++uniform float glass_roughness = 0.12;
++uniform float roughness_shift = 0.0;
++uniform vec2 inlay_radii = vec2(0.60, 0.79);
++uniform float inlay_width = 0.052;
++varying vec3 local_position;
++
++void vertex() {
++	local_position = VERTEX;
++}
++
++float band(float radius, float centre, float width, float aa) {
++	return 1.0 - smoothstep(width * 0.5 - aa, width * 0.5 + aa, abs(radius - centre));
++}
++
++void fragment() {
++	vec3 n = normalize(NORMAL);
++	vec3 v = normalize(VIEW);
++	float facing = clamp(dot(n, v), 0.0, 1.0);
++	float radial = sqrt(max(0.0, 1.0 - facing * facing));
++	float aa = max(fwidth(radial), 0.0015);
++	float gold = band(radial, inlay_radii.x, inlay_width, aa);
++	if (inlay_radii.y > 0.0) {
++		gold = max(gold, band(radial, inlay_radii.y, inlay_width, aa));
++	}
++	// View-normal bands on a real sphere, not planar rings or billboard artwork.
++	// A dark lip and subtle bevel put the inlay inside the glass silhouette.
++	float lip = band(radial, inlay_radii.x, inlay_width + 0.012, aa);
++	if (inlay_radii.y > 0.0) {
++		lip = max(lip, band(radial, inlay_radii.y, inlay_width + 0.012, aa));
++	}
++	float centre = inlay_radii.x;
++	if (inlay_radii.y > 0.0 && abs(radial - inlay_radii.y) < abs(radial - centre)) {
++		centre = inlay_radii.y;
++	}
++	float bevel = clamp((radial - centre) / (inlay_width * 0.65), -0.85, 0.85);
++	vec3 outward = normalize(n - v * facing + vec3(0.00001));
++	vec3 inlay_normal = normalize(v * sqrt(1.0 - bevel * bevel) + outward * bevel);
++	NORMAL = normalize(mix(n, inlay_normal, gold));
++	float patina = sin(local_position.x * 38.0 + sin(local_position.y * 23.0))
++		* sin(local_position.z * 31.0 + local_position.y * 11.0);
++	vec3 aged_gold = gold_color.rgb * (0.84 + 0.10 * patina);
++	vec3 glass_tint = mix(vec3(0.12, 0.18, 0.19), team_color.rgb * 0.45, 0.24);
++	float fresnel = pow(1.0 - facing, 3.0);
++	ALBEDO = mix(glass_tint, gold_color.rgb * 0.20, lip);
++	ALBEDO = mix(ALBEDO, aged_gold, gold);
++	METALLIC = gold * 0.90;
++	ROUGHNESS = mix(clamp(glass_roughness + roughness_shift * 0.25, 0.06, 0.30), 0.29 + patina * 0.035, gold);
++	SPECULAR = 0.65;
++	// A restrained sky reflection approximation confined to the glass material.
++	// No screen refraction, scene edits, per-piece lights, or emissive gold.
++	vec3 reflected = reflect(-v, n);
++	vec3 world_reflected = (INV_VIEW_MATRIX * vec4(reflected, 0.0)).xyz;
++	float sky = smoothstep(-0.15, 0.7, world_reflected.y);
++	vec3 reflection = mix(vec3(0.025, 0.040, 0.038), vec3(0.42, 0.52, 0.59), sky);
++	float softbox = pow(max(dot(world_reflected, normalize(vec3(-0.45, 0.8, 0.4))), 0.0), 28.0);
++	float highlight = pow(max(dot(world_reflected, normalize(vec3(-0.45, 0.8, 0.4))), 0.0), 130.0);
++	reflection += vec3(0.85, 0.88, 0.82) * softbox;
++	EMISSION = (reflection * (0.20 + fresnel * 0.9) + vec3(highlight * 0.65)) * (1.0 - lip);
++	float glass_alpha = face_opacity * (0.6 + sky * 0.4) + fresnel * edge_opacity + softbox * 0.32;
++	ALPHA = mix(glass_alpha, 1.0, lip) * visibility;
++}
+--- /dev/null
++++ b/TriAxis/prototype/tests/visual_review.gd
+@@ -0,0 +1,188 @@
++## Real Compatibility-renderer review. Uses the production piece builder and
++## existing board lights/camera; the display-only fixture never changes rules.
++## godot --path TriAxis/prototype --script res://tests/visual_review.gd -- <out_dir>
++extends SceneTree
++
++const BoardView = preload("res://ui/board3d.gd")
++const PieceVisual = preload("res://ui/piece_visual.gd")
++const Palette = preload("res://ui/palette.gd")
++var board
++var out_dir := "user://visual-review"
++var heading: Label
++var subtitle: Label
++var content: HBoxContainer
++var reference: VBoxContainer
++var gallery: Node3D
++var examples: Array = []
++var failures := 0
++
++
++func _initialize() -> void:
++	var args := OS.get_cmdline_user_args()
++	if not args.is_empty():
++		out_dir = args[0]
++	DirAccess.make_dir_recursive_absolute(out_dir)
++	root.mode = Window.MODE_WINDOWED
++	root.size = Vector2i(1600, 1000)
++	var background := ColorRect.new()
++	background.color = Color("#172120")
++	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
++	root.add_child(background)
++	var layout := VBoxContainer.new()
++	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
++	layout.offset_left = 24
++	layout.offset_right = -24
++	layout.offset_top = 20
++	layout.offset_bottom = -20
++	layout.add_theme_constant_override("separation", 12)
++	root.add_child(layout)
++	heading = Label.new()
++	heading.add_theme_font_size_override("font_size", 30)
++	layout.add_child(heading)
++	subtitle = Label.new()
++	subtitle.add_theme_font_size_override("font_size", 17)
++	layout.add_child(subtitle)
++	content = HBoxContainer.new()
++	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
++	content.add_theme_constant_override("separation", 20)
++	layout.add_child(content)
++	board = BoardView.new()
++	board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	content.add_child(board)
++	board.show_glyphs = false
++	board.team_mark = "none"
++	board.reduce_motion = true
++	_run.call_deferred()
++
++
++func _check(ok: bool, message: String) -> void:
++	if not ok:
++		failures += 1
++		push_error(message)
++
++
++func _frames(count := 5) -> void:
++	for i in count:
++		await process_frame
++
++
++func _shot(name: String) -> void:
++	await _frames()
++	await RenderingServer.frame_post_draw
++	var result := root.get_texture().get_image().save_png(out_dir.path_join(name + ".png"))
++	_check(result == OK, "Could not save " + name)
++	print("saved ", name)
++
++
++func _run() -> void:
++	await _frames()
++	board.apply_settings()
++	var state := {}
++	var positions := [Vector3i(-1,-1,1), Vector3i(1,-1,1), Vector3i(-1,1,0), Vector3i(1,1,0),
++		Vector3i(-1,-1,0), Vector3i(1,-1,0), Vector3i(-1,1,-1), Vector3i(1,1,-1)]
++	var roles := [3, 2, 1, 0]
++	for i in 8:
++		state[positions[i]] = {"owner": i / 4, "type": roles[i % 4]}
++	board.show_state(state)
++	board.set_explode(1.0)
++	_check(board._nodes.size() == 27, "Board must retain 27 nodes")
++	for layer in [1, 0, -1]:
++		board.set_focus_layer(layer)
++		await _frames()
++		for p in board._nodes:
++			_check(board._nodes[p].root.position.is_equal_approx(board.world_pos(p)), "Node moved")
++			if p.z == layer:
++				_check(board.pick(board.node_local_point(p)) == p, "Cannot pick " + str(p))
++	board.set_focus_layer(null)
++	# Fading must affect jade, glass AND gold, and restore each instance independently.
++	board.set_focus_layer(-1)
++	var faded: Dictionary = board._nodes[positions[0]].types[3]
++	for layer in faded.layers:
++		_check(is_equal_approx(layer.mat.get_shader_parameter("visibility"), 0.12), "Layer fade missing")
++	board.set_focus_layer(null)
++	for layer in faded.layers:
++		_check(is_equal_approx(layer.mat.get_shader_parameter("visibility"), 1.0), "Fade did not restore")
++	heading.text = "TRIAXIS / Jade · Glass · Aged Gold"
++	subtitle.text = "Production board • eight display fixtures • labels off • original lighting and background"
++	for view in [["01_isometric", 45, 35.264], ["02_side", 90, 8],
++		["03_above", 30, 72], ["04_below", 30, -55]]:
++		board.set_view(view[1], view[2])
++		await _shot(view[0])
++	board.iso_view()
++	board.set_explode(2.2)
++	board.set_focus_layer(0)
++	await _shot("05_layer_focus")
++	board.set_focus_layer(null)
++	board.set_explode(1.0)
++	state[positions[1]]["protected"] = true
++	state[positions[0]]["highlight"] = "select"
++	board.team_mark = "ring"
++	board.show_state(state)
++	await _shot("06_state_marks")
++	board.show_state({})
++	# A separate eight-piece study in the SAME world, without gameplay geometry.
++	for child in board._world.get_children():
++		if child is GeometryInstance3D or child is Node3D and not child is Camera3D and not child is Light3D:
++			child.hide()
++	# Restore the original backdrop, which is the first child in the production world.
++	board._world.get_child(0).show()
++	for child in board.get_children():
++		if child is Control and child != board._tex:
++			child.hide()
++	board._cam.position = Vector3(0, 0, 5.8)
++	board._cam.look_at(Vector3.ZERO)
++	gallery = Node3D.new()
++	board._world.add_child(gallery)
++	for owner in 2:
++		for column in 4:
++			var visual := PieceVisual.build(gallery, roles[column])
++			visual.node.position = Vector3((column - 1.5) * 0.90, 0.62 - owner * 1.24, 0)
++			visual.node.scale = Vector3.ONE * 1.5
++			examples.append(visual)
++	_paint_gallery()
++	# Independent materials, shared immutable geometry.
++	_check(examples[0].layers[0].mat != examples[4].layers[0].mat, "Materials shared across sides")
++	_check(examples[0].layers[0].mesh.mesh == examples[4].layers[0].mesh.mesh, "Geometry not shared")
++	heading.text = "PIECE STUDY / General · Guard · Cannon · Soldier"
++	subtitle.text = "Top: red jade / Bottom: teal jade • double gold / thick gold / fine gold / solid jade • no bloom"
++	await _shot("07_eight_roles")
++	Palette.high_contrast = true
++	_paint_gallery()
++	await _shot("08_high_contrast")
++	Palette.high_contrast = false
++	_paint_gallery()
++	var gray := ShaderMaterial.new()
++	var shader := Shader.new()
++	shader.code = "shader_type canvas_item; void fragment(){vec4 c=texture(TEXTURE,UV);float g=dot(c.rgb,vec3(0.2126,0.7152,0.0722));COLOR=vec4(vec3(g),c.a);}"
++	gray.shader = shader
++	board._tex.material = gray
++	await _shot("09_grayscale")
++	board._tex.material = null
++	# Reference is the user's PNG, loaded directly with no image processing.
++	reference = VBoxContainer.new()
++	reference.custom_minimum_size.x = 570
++	content.add_child(reference)
++	var caption := Label.new()
++	caption.text = "USER REFERENCE / material direction"
++	reference.add_child(caption)
++	var photo := TextureRect.new()
++	photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
++	photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
++	photo.size_flags_vertical = Control.SIZE_EXPAND_FILL
++	var path := ProjectSettings.globalize_path("res://../ChatGPT Image Dec 24, 2026, 03_57_36 PM.png")
++	var img := Image.load_from_file(path)
++	_check(img != null, "Reference PNG missing")
++	if img != null:
++		photo.texture = ImageTexture.create_from_image(img)
++	reference.add_child(photo)
++	board._cam.position.z = 6.0
++	subtitle.text = "Left: live 3D production materials / Right: supplied concept • original scene lighting retained"
++	await _shot("10_reference_comparison")
++	print("Visual review: ", failures, " failures")
++	quit(1 if failures else 0)
++
++
++func _paint_gallery() -> void:
++	var pal := Palette.colors()
++	for i in examples.size():
++		PieceVisual.paint(examples[i], pal.team[i / 4], pal.brass, 1.0)

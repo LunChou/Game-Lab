@@ -1,0 +1,36 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+OpenGL API 4.6 (Core Profile) Mesa 26.3.0-devel (git-e3fc7749c6) - Compatibility - Using Device: Microsoft - D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)
+
+saved 0_start
+3d pick (focused layers) 27/27
+3d real click placed: [1, 0] at (-1, -1, -1)
+saved 1_deployment
+after deployment phase=1 overlay=true
+saved 2_handoff
+saved 3_appointing
+after appointment phase=2
+saved 4_auction
+saved 5_payment
+combat phase=5 throne=(-1, -1, 1)
+saved 6_combat_selected
+saved 6b_from_below
+saved 6c_iso_brightness
+saved 6d_high_contrast
+game over=true result=2 moves=113
+saved 7_end
+saved 8_end_focus_middle
+saved 9_end_2d
+formation marker at (-1, 1, -1): formation
+saved 10_formation_marked
+formation targets offered: 2  hint=三兵連線成立：請點選任一顆要移除的敵兵（橘色標示）。點其他空位可改放別處。
+after click: hint=三兵連線！已移除 (0,0,-1) 的敵兵。 flash=(0, 0, -1) enemy gone=true
+saved 11_formation_flash_3d
+saved 12_formation_flash_2d
+throne hint (1/2): 奪王座尚缺：王座相鄰點上的己方支援 1 / 2（將原本的位置不算；可補位：(1,1,0)）。
+saved 13_throne_hint
+throne hint (2/2): 可奪王座！點選王座 (1,1,1) 即可獲勝。
+saved 14_throne_claimable
+saved 15_vs_bot_setup
+saved 16_vs_bot_after_bot_move
+vs bot: over=true winner=-1 result=和局 bot_failed=false seconds=29
+saved 17_vs_bot_end

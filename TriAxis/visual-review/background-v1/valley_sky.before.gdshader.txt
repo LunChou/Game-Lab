@@ -1,0 +1,144 @@
+// The Valley of Sovereignty (placeholder): a procedural ink-wash landscape.
+// Layered mountain ridges, a mist band, slow clouds, a waterfall to one side
+// and a calm lake below. Drawn on a large sphere around the board and coloured
+// by the direction from the camera, so the landscape stays fixed in the world
+// while the camera orbits, and looking up from below shows sky, never a
+// flipped scene. Rendered per pixel at full resolution.
+shader_type spatial;
+render_mode unshaded, cull_front, fog_disabled, shadows_disabled;
+
+varying vec3 world_pos;
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+uniform vec3 sky_top : source_color = vec3(0.70, 0.76, 0.74);
+uniform vec3 sky_horizon : source_color = vec3(0.85, 0.89, 0.85);
+uniform vec3 cloud : source_color = vec3(0.85, 0.89, 0.85);
+uniform vec3 mist : source_color = vec3(0.47, 0.57, 0.56);
+uniform vec3 ink : source_color = vec3(0.14, 0.17, 0.17);
+uniform vec3 water : source_color = vec3(0.30, 0.38, 0.38);
+// 0 stops every animation (reduced-motion setting); 1 is the normal pace.
+uniform float anim_speed = 1.0;
+// Fade the scene toward plain mist, e.g. 0.35 while a piece is selected.
+uniform float calm = 0.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 5; i++) {
+		v += a * noise2(p);
+		p = p * 2.03 + vec2(17.1, 9.2);
+		a *= 0.5;
+	}
+	return v;
+}
+
+// Ridge height (as sin of elevation) of mountain layer `layer` at azimuth `az`.
+// Sampling on a circle keeps the ridge seamless all the way round.
+float ridge(float az, float layer) {
+	vec2 circ = vec2(cos(az), sin(az));
+	float freq = 2.2 + layer * 1.1;
+	vec2 q = circ * freq + vec2(layer * 7.7, layer * 3.1);
+	// Ridged noise gives sharp peaks, as in brush-painted mountains.
+	float v = 0.0;
+	float a = 0.55;
+	for (int i = 0; i < 6; i++) {
+		float n = noise2(q);
+		v += a * (1.0 - abs(2.0 * n - 1.0));
+		q = q * 2.07 + vec2(5.3, 1.7);
+		a *= 0.48;
+	}
+	v = pow(clamp(v, 0.0, 1.0), 2.2);
+	// Far layers stand taller and fainter; near layers are lower and darker.
+	float base = 0.035 - layer * 0.008;
+	float amp = 0.36 - layer * 0.05;
+	return base + amp * v;
+}
+
+float angle_diff(float a, float b) {
+	float d = a - b;
+	return atan(sin(d), cos(d));
+}
+
+void fragment() {
+	vec3 d = normalize(world_pos - CAMERA_POSITION_WORLD);
+	float el = d.y;
+	float az = atan(d.x, d.z);
+	float t = TIME * anim_speed;
+
+	// Sky: pale gradient with slow, soft clouds.
+	vec3 col = mix(sky_horizon, sky_top, smoothstep(0.0, 0.7, el));
+	if (el > 0.0) {
+		vec2 cp = d.xz / max(el + 0.15, 0.05) * 0.9 + vec2(t * 0.004, t * 0.0015);
+		float cl = smoothstep(0.48, 0.78, fbm(cp)) * smoothstep(0.05, 0.4, el);
+		col = mix(col, cloud, cl * 0.55);
+	}
+
+	// Mountain layers, far (light, misty) to near (dark ink).
+	const float LAYERS = 4.0;
+	float near_ridge = 0.0;
+	for (float i = 0.0; i < LAYERS; i += 1.0) {
+		float h = ridge(az, i);
+		float k = i / (LAYERS - 1.0);
+		vec3 tone = mix(mix(mist, sky_horizon, 0.45), ink, pow(k, 1.3) * 0.9);
+		// Ink pools near the ridge line and fades into mist lower down.
+		float wash = smoothstep(h - 0.16 - k * 0.1, h, el);
+		vec3 mc = mix(mix(tone, sky_horizon, 0.5), tone, wash);
+		// Brush texture.
+		mc *= 0.94 + 0.12 * noise2(vec2(az * 40.0, el * 90.0) + i * 13.0);
+		float m = smoothstep(h + 0.003, h - 0.003, el);
+		col = mix(col, mc, m);
+		if (i == LAYERS - 1.0) {
+			near_ridge = h;
+		}
+	}
+
+	// A waterfall on one side, falling from the near ridge.
+	float wf_az = 2.05;
+	float dw = abs(angle_diff(az, wf_az));
+	float top = ridge(wf_az, LAYERS - 1.0) - 0.015;
+	float band = smoothstep(0.022, 0.006, dw) * smoothstep(top, top - 0.02, el) * step(-0.01, el);
+	float streak = noise2(vec2(dw * 260.0, el * 70.0 + t * 1.6));
+	col = mix(col, cloud, band * (0.45 + 0.45 * streak));
+	// Spray at its foot.
+	float spray = exp(-dw * 18.0) * exp(-abs(el) * 30.0);
+	col = mix(col, cloud, spray * 0.5);
+
+	// Mist along the horizon: the natural blank space of a landscape painting.
+	float mb = exp(-abs(el) * 16.0);
+	col = mix(col, mix(sky_horizon, cloud, 0.5), mb * 0.65);
+
+	// Calm lake below, with a faint broken reflection of the ridges.
+	if (el < 0.0) {
+		float depth = smoothstep(0.0, -0.5, el);
+		vec3 lake = mix(mix(sky_horizon, mist, 0.4), water, depth);
+		float refl_h = ridge(az, LAYERS - 1.0);
+		float ripple = noise2(vec2(az * 30.0, el * 200.0 + t * 0.3)) * 0.02;
+		float refl = smoothstep(-refl_h - 0.003, -refl_h + 0.003, el + ripple);
+		lake = mix(mix(lake, ink, 0.35 * (1.0 - depth)), lake, refl);
+		col = mix(col, lake, smoothstep(0.0, -0.015, el));
+		col = mix(col, mix(sky_horizon, cloud, 0.5), mb * 0.5);
+	}
+
+	col = mix(col, mix(sky_horizon, mist, 0.3), calm);
+	ALBEDO = col;
+}

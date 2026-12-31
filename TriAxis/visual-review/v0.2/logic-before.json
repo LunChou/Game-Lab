@@ -1,0 +1,34 @@
+[
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\board.gd",
+        "Hash":  "88560E7A3F2AF2BE2FABF96B4895F8141C5E54364BF1BE1958039A078AA0F285"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\board.gd.uid",
+        "Hash":  "75630B764A4E93A874C9C40800C115B84FD06D3F4B339856D49425FC5FD2768A"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\config.gd",
+        "Hash":  "38D8DE43D56229AB7CEBE59FB91C8A0A46EAB48DB3762B5E36B77C865B6CF407"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\config.gd.uid",
+        "Hash":  "5FFD738A3F9B4229352A8BA9F9288438E309F094F39017AABF442BF79C165591"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\game.gd",
+        "Hash":  "99B1139840354490C4C9C3B7CE07B1E66BBE1FCD5F05E06255B6902BA815AB10"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\rules\\game.gd.uid",
+        "Hash":  "93182D00D929277EA5B036EB0F82EF1775E05D5E04BFB88536DD0F482DC8656E"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\ai\\bot.gd",
+        "Hash":  "6E2E3E755F5F17B9BD31FA2A14DC89C10A31CD8EA60182DC05859EB62804C530"
+    },
+    {
+        "Path":  "C:\\GitHub\\Game-Lab\\TriAxis\\prototype\\ai\\bot.gd.uid",
+        "Hash":  "8F27A7F300D7121AB947916EF1CA390EB0005205065DC3E864D8D86C3B6E0868"
+    }
+]

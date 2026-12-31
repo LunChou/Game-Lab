@@ -1,0 +1,19 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+OpenGL API 4.6 (Core Profile) Mesa 26.3.0-devel (git-e3fc7749c6) - Compatibility - Using Device: Microsoft - D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)
+
+saved 01_default
+saved 02_isometric
+saved 03_east
+saved 04_south
+saved 05_west
+saved 06_upward
+saved 07_downward
+saved 08_texture_seam
+saved 09_zenith
+saved 10_nadir
+saved 11_high_contrast
+full-turn sampled pixel error: 0.0
+seam 0.0 colour delta: 0.0
+seam 216.0 colour delta: 0.0
+saved 12_lake_motion
+Background review: 0 failures

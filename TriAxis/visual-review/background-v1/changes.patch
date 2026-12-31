@@ -1,0 +1,401 @@
+--- a/TriAxis/prototype/ui/valley_sky.gdshader
++++ b/TriAxis/prototype/ui/valley_sky.gdshader
+@@ -1,144 +1,78 @@
+-// The Valley of Sovereignty (placeholder): a procedural ink-wash landscape.
+-// Layered mountain ridges, a mist band, slow clouds, a waterfall to one side
+-// and a calm lake below. Drawn on a large sphere around the board and coloured
+-// by the direction from the camera, so the landscape stays fixed in the world
+-// while the camera orbits, and looking up from below shows sky, never a
+-// flipped scene. Rendered per pixel at full resolution.
++// World-locked 360-degree valley: generated panorama and restrained lake/mist motion.
+ shader_type spatial;
+ render_mode unshaded, cull_front, fog_disabled, shadows_disabled;
+-
+-varying vec3 world_pos;
+-
+-void vertex() {
+-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+-}
+-
+-uniform vec3 sky_top : source_color = vec3(0.70, 0.76, 0.74);
+-uniform vec3 sky_horizon : source_color = vec3(0.85, 0.89, 0.85);
++uniform sampler2D panorama : source_color, filter_linear_mipmap, repeat_enable;
++uniform float yaw_turns = 0.40;
++// Pole-preserving latitude warp keeps the vista visible at the downward game camera.
++uniform float horizon_drop : hint_range(0.0, 0.7) = 0.42;
++uniform float anim_speed = 1.0;
++uniform float calm : hint_range(0.0, 1.0) = 0.0;
++uniform float board_clearance : hint_range(0.0, 0.5) = 0.22;
++uniform float accessibility_contrast : hint_range(0.0, 1.0) = 0.0;
+ uniform vec3 cloud : source_color = vec3(0.85, 0.89, 0.85);
+ uniform vec3 mist : source_color = vec3(0.47, 0.57, 0.56);
+ uniform vec3 ink : source_color = vec3(0.14, 0.17, 0.17);
+-uniform vec3 water : source_color = vec3(0.30, 0.38, 0.38);
+-// 0 stops every animation (reduced-motion setting); 1 is the normal pace.
+-uniform float anim_speed = 1.0;
+-// Fade the scene toward plain mist, e.g. 0.35 while a piece is selected.
+-uniform float calm = 0.0;
+-
+-float hash21(vec2 p) {
+-	p = fract(p * vec2(123.34, 456.21));
+-	p += dot(p, p + 45.32);
+-	return fract(p.x * p.y);
++varying vec3 world_pos;
++void vertex() {
++    world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+ }
+-
+-float noise2(vec2 p) {
+-	vec2 i = floor(p);
+-	vec2 f = fract(p);
+-	f = f * f * (3.0 - 2.0 * f);
+-	float a = hash21(i);
+-	float b = hash21(i + vec2(1.0, 0.0));
+-	float c = hash21(i + vec2(0.0, 1.0));
+-	float d = hash21(i + vec2(1.0, 1.0));
+-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
++vec3 sample_panorama(vec2 uv) {
++    // Correct derivatives at atan's branch cut before selecting mipmaps.
++    vec2 dx = dFdx(uv);
++    vec2 dy = dFdy(uv);
++    dx.x -= round(dx.x);
++    dy.x -= round(dy.x);
++    vec3 base = textureGrad(panorama, uv, dx, dy).rgb;
++    float u = fract(uv.x);
++    // Symmetric edge blending: both sides reach the same boundary average.
++    float seam = 1.0 - smoothstep(0.0, 0.035, min(u, 1.0 - u));
++    vec3 opposite = textureGrad(panorama, vec2(1.0 - u, uv.y), dx, dy).rgb;
++    return mix(base, opposite, seam * 0.5);
+ }
+-
+-float fbm(vec2 p) {
+-	float v = 0.0;
+-	float a = 0.5;
+-	for (int i = 0; i < 5; i++) {
+-		v += a * noise2(p);
+-		p = p * 2.03 + vec2(17.1, 9.2);
+-		a *= 0.5;
+-	}
+-	return v;
++void fragment() {
++    vec3 d = normalize(world_pos - CAMERA_POSITION_WORLD);
++    float latitude = (d.y + horizon_drop) / (1.0 + horizon_drop * d.y);
++    vec2 uv = vec2(atan(d.x, d.z) / TAU + 0.5 + yaw_turns,
++        0.5 - asin(clamp(latitude, -1.0, 1.0)) / PI);
++    float t = TIME * anim_speed;
++    float horizontal = length(d.xz);
++    float lake = smoothstep(0.585, 0.64, uv.y) * (1.0 - smoothstep(0.84, 0.97, uv.y));
++    // Periodic world-direction ripples, no azimuth-dependent seams.
++    float wave = sin(d.x * 71.0 + d.z * 47.0 + t * 0.32)
++        * sin(uv.y * 290.0 - t * 0.42);
++    uv.y += wave * 0.00065 * lake * anim_speed;
++    vec3 col = sample_panorama(uv);
++    // Azimuth-independent polar colours prevent pinching at zenith/nadir.
++    vec3 zenith = textureLod(panorama, vec2(0.5, 0.025), 5.0).rgb;
++    vec3 nadir = textureLod(panorama, vec2(0.5, 0.975), 5.0).rgb;
++    col = mix(zenith, col, smoothstep(0.0, 0.12, uv.y));
++    col = mix(col, nadir, smoothstep(0.86, 1.0, uv.y));
++    // Low-amplitude mist near the lake horizon; terrain stays fixed.
++    float horizon = exp(-pow((uv.y - 0.565) / 0.035, 2.0));
++    float drift = sin(d.x * 11.0 + d.z * 8.0 + t * 0.06);
++    float haze = horizon * (0.025 + 0.009 * drift * anim_speed) * horizontal;
++    col = mix(col, cloud, haze);
++    float luminance = dot(col, vec3(0.2126, 0.7152, 0.0722));
++    // Restrict downward streaming to the pale, low-saturation waterfall pixels.
++    // This affects brightness, never the position of surrounding cliffs.
++    float u = fract(uv.x);
++    float falls = exp(-pow((u - 0.124) / 0.010, 4.0))
++        * smoothstep(0.45, 0.48, uv.y)
++        + exp(-pow((u - 0.178) / 0.008, 4.0)) * smoothstep(0.49, 0.52, uv.y)
++        + exp(-pow((u - 0.885) / 0.020, 4.0)) * smoothstep(0.41, 0.45, uv.y);
++    float colour_range = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
++    falls *= (1.0 - smoothstep(0.565, 0.58, uv.y)) * smoothstep(0.48, 0.72, luminance)
++        * (1.0 - smoothstep(0.08, 0.18, colour_range));
++    col += vec3(0.022 * sin(uv.y * 600.0 - t * 0.7) * falls * anim_speed);
++    col = mix(vec3(luminance), col, 0.94);
++    col = mix(col * 0.88, mist, 0.025);
++    // A gentle focus veil lowers scenic contrast behind the floating board.
++    // Only grading is view-dependent; the landscape's coordinates never move.
++    vec2 screen_offset = (SCREEN_UV - vec2(0.5)) * vec2(VIEWPORT_SIZE.x / VIEWPORT_SIZE.y, 1.0);
++    float clearance = exp(-dot(screen_offset, screen_offset) * 5.0) * board_clearance;
++    col = mix(col, mix(cloud, mist, 0.55), clearance);
++    // High contrast dims scenery without changing the board lighting.
++    col = mix(col, mix(col * 0.48, ink, 0.18), accessibility_contrast);
++    col = mix(col, mix(cloud, mist, 0.65), calm);
++    ALBEDO = col;
+ }
+-
+-// Ridge height (as sin of elevation) of mountain layer `layer` at azimuth `az`.
+-// Sampling on a circle keeps the ridge seamless all the way round.
+-float ridge(float az, float layer) {
+-	vec2 circ = vec2(cos(az), sin(az));
+-	float freq = 2.2 + layer * 1.1;
+-	vec2 q = circ * freq + vec2(layer * 7.7, layer * 3.1);
+-	// Ridged noise gives sharp peaks, as in brush-painted mountains.
+-	float v = 0.0;
+-	float a = 0.55;
+-	for (int i = 0; i < 6; i++) {
+-		float n = noise2(q);
+-		v += a * (1.0 - abs(2.0 * n - 1.0));
+-		q = q * 2.07 + vec2(5.3, 1.7);
+-		a *= 0.48;
+-	}
+-	v = pow(clamp(v, 0.0, 1.0), 2.2);
+-	// Far layers stand taller and fainter; near layers are lower and darker.
+-	float base = 0.035 - layer * 0.008;
+-	float amp = 0.36 - layer * 0.05;
+-	return base + amp * v;
+-}
+-
+-float angle_diff(float a, float b) {
+-	float d = a - b;
+-	return atan(sin(d), cos(d));
+-}
+-
+-void fragment() {
+-	vec3 d = normalize(world_pos - CAMERA_POSITION_WORLD);
+-	float el = d.y;
+-	float az = atan(d.x, d.z);
+-	float t = TIME * anim_speed;
+-
+-	// Sky: pale gradient with slow, soft clouds.
+-	vec3 col = mix(sky_horizon, sky_top, smoothstep(0.0, 0.7, el));
+-	if (el > 0.0) {
+-		vec2 cp = d.xz / max(el + 0.15, 0.05) * 0.9 + vec2(t * 0.004, t * 0.0015);
+-		float cl = smoothstep(0.48, 0.78, fbm(cp)) * smoothstep(0.05, 0.4, el);
+-		col = mix(col, cloud, cl * 0.55);
+-	}
+-
+-	// Mountain layers, far (light, misty) to near (dark ink).
+-	const float LAYERS = 4.0;
+-	float near_ridge = 0.0;
+-	for (float i = 0.0; i < LAYERS; i += 1.0) {
+-		float h = ridge(az, i);
+-		float k = i / (LAYERS - 1.0);
+-		vec3 tone = mix(mix(mist, sky_horizon, 0.45), ink, pow(k, 1.3) * 0.9);
+-		// Ink pools near the ridge line and fades into mist lower down.
+-		float wash = smoothstep(h - 0.16 - k * 0.1, h, el);
+-		vec3 mc = mix(mix(tone, sky_horizon, 0.5), tone, wash);
+-		// Brush texture.
+-		mc *= 0.94 + 0.12 * noise2(vec2(az * 40.0, el * 90.0) + i * 13.0);
+-		float m = smoothstep(h + 0.003, h - 0.003, el);
+-		col = mix(col, mc, m);
+-		if (i == LAYERS - 1.0) {
+-			near_ridge = h;
+-		}
+-	}
+-
+-	// A waterfall on one side, falling from the near ridge.
+-	float wf_az = 2.05;
+-	float dw = abs(angle_diff(az, wf_az));
+-	float top = ridge(wf_az, LAYERS - 1.0) - 0.015;
+-	float band = smoothstep(0.022, 0.006, dw) * smoothstep(top, top - 0.02, el) * step(-0.01, el);
+-	float streak = noise2(vec2(dw * 260.0, el * 70.0 + t * 1.6));
+-	col = mix(col, cloud, band * (0.45 + 0.45 * streak));
+-	// Spray at its foot.
+-	float spray = exp(-dw * 18.0) * exp(-abs(el) * 30.0);
+-	col = mix(col, cloud, spray * 0.5);
+-
+-	// Mist along the horizon: the natural blank space of a landscape painting.
+-	float mb = exp(-abs(el) * 16.0);
+-	col = mix(col, mix(sky_horizon, cloud, 0.5), mb * 0.65);
+-
+-	// Calm lake below, with a faint broken reflection of the ridges.
+-	if (el < 0.0) {
+-		float depth = smoothstep(0.0, -0.5, el);
+-		vec3 lake = mix(mix(sky_horizon, mist, 0.4), water, depth);
+-		float refl_h = ridge(az, LAYERS - 1.0);
+-		float ripple = noise2(vec2(az * 30.0, el * 200.0 + t * 0.3)) * 0.02;
+-		float refl = smoothstep(-refl_h - 0.003, -refl_h + 0.003, el + ripple);
+-		lake = mix(mix(lake, ink, 0.35 * (1.0 - depth)), lake, refl);
+-		col = mix(col, lake, smoothstep(0.0, -0.015, el));
+-		col = mix(col, mix(sky_horizon, cloud, 0.5), mb * 0.5);
+-	}
+-
+-	col = mix(col, mix(sky_horizon, mist, 0.3), calm);
+-	ALBEDO = col;
+-}
+--- a/TriAxis/prototype/ui/board3d.gd
++++ b/TriAxis/prototype/ui/board3d.gd
+@@ -1,7 +1,7 @@
+ ## 3D view of the 3×3×3 lattice. Pure view, like cell.gd: main.gd hands it a
+ ## display state per node and listens for clicked(pos). Visual language follows
+ ## Triaxis_Art_Direction_and_Visual_Design_v0.1: a floating brass lattice with
+-## no base, omnidirectional spherical pieces, and an ink-wash valley backdrop.
++## no base, omnidirectional spherical pieces, and a continuous panoramic valley.
+ ##
+ ## Controls: left click = pick a node; left/right drag = orbit; wheel = zoom.
+ ## Game axes map to world space as x → X, z (layer) → Y (up), y → -Z (away).
+@@ -10,6 +10,7 @@
+ const Board = preload("res://rules/board.gd")
+ const Palette = preload("res://ui/palette.gd")
+ const SKY_SHADER = preload("res://ui/valley_sky.gdshader")
++const VALLEY_PANORAMA = preload("res://assets/environment/sovereign_valley_v2.png")
+ const PieceVisual = preload("res://ui/piece_visual.gd")
+ 
+ signal clicked(p: Vector3i)
+@@ -141,6 +142,7 @@
+ 	# Scenery: a large sphere coloured by view direction (see valley_sky.gdshader).
+ 	_sky_mat = ShaderMaterial.new()
+ 	_sky_mat.shader = SKY_SHADER
++	_sky_mat.set_shader_parameter("panorama", VALLEY_PANORAMA)
+ 	_sky_mat.render_priority = -128   # opaque and first: never painted over labels or shells
+ 	var dome := SphereMesh.new()
+ 	dome.radius = 80.0
+@@ -569,6 +571,7 @@
+ func apply_settings() -> void:
+ 	var pal := Palette.colors()
+ 	_sky_mat.set_shader_parameter("anim_speed", 0.0 if reduce_motion else 1.0)
++	_sky_mat.set_shader_parameter("accessibility_contrast", 1.0 if Palette.high_contrast else 0.0)
+ 	_sky_mat.set_shader_parameter("ink", pal.ink)
+ 	_sky_mat.set_shader_parameter("mist", pal.mist)
+ 	_sky_mat.set_shader_parameter("cloud", pal.cloud)
+--- a/TriAxis/prototype/README.md
++++ b/TriAxis/prototype/README.md
+@@ -14,7 +14,7 @@
+ 
+ The board opens in a **3D view**: left click picks a node, left or right drag orbits the camera, and the wheel zooms. "層距" pulls the layers apart and "顯示 上/中/下" makes one layer solid and clickable, so the centre node is easy to reach. The camera can also look up from below, and "等角" snaps to an isometric view. A piece that hides the hovered or selected node fades out.
+ 
+-The look follows `../Triaxis_Art_Direction_and_Visual_Design_v0.1.md`, with pieces upgraded to `../Triaxis_Piece_Design_Technical_Specification_v0.2.md`. The two sides are 赤方 (red jade, player 0) and 青方 (teal jade, player 1). Every piece is a sphere: soldier = polished solid jade without gold; cannon = small bright core, thin glass and fine gold inlay; guard = dark jade, thick glass and one broad gold inlay; general = the largest jade core with glass and two concentric gold inlays. The lattice is floating brass, and the throne is a brass gimbal. The backdrop is a procedural ink-wash valley.
++The look follows `../Triaxis_Art_Direction_and_Visual_Design_v0.1.md`, with pieces upgraded to `../Triaxis_Piece_Design_Technical_Specification_v0.2.md`. The two sides are 赤方 (red jade, player 0) and 青方 (teal jade, player 1). Every piece is a sphere: soldier = polished solid jade without gold; cannon = small bright core, thin glass and fine gold inlay; guard = dark jade, thick glass and one broad gold inlay; general = the largest jade core with glass and two concentric gold inlays. The lattice is floating brass, and the throne is a brass gimbal. The backdrop is a world-locked 360-degree mountain-and-lake panorama with subtle water, mist and waterfall motion.
+ 
+ The v0.2 materials were verified on **Godot 4.8 / Compatibility**. They use shared sphere geometry, object-space mineral noise, one glass shell per non-soldier, and view-normal gold bands that stay concentric when orbiting. Glass uses a Fresnel/reflection approximation, without screen refraction or bloom. Sizes, core ratios, glass opacity and inlay widths are centralized in `ui/piece_visual.gd`; materials are in `piece_jade.gdshader` and `piece_glass.gdshader`. See [visual review and limitations](../visual-review/v0.2/REVIEW.md).
+ 
+@@ -56,7 +56,8 @@
+ | `rules/config.gd` | Tunable parameters (§12): piece counts, weights, protection ranges, no-progress limits. |
+ | `rules/game.gd` | The rules engine: phases, legal actions, captures, encirclement, auction, victory checks, tie-break stages. Has no dependency on Node or the UI. |
+ | `ui/main.gd`, `ui/cell.gd`, `ui/board3d.gd` | Hot-seat UI. Reads `legal_actions()` and calls `apply()` / `submit_appointment()`. Contains no rule logic. |
+-| `ui/palette.gd`, `ui/valley_sky.gdshader` | Shared colour palette (normal and high contrast) and the procedural valley backdrop shader. |
++| `ui/palette.gd`, `ui/valley_sky.gdshader` | Shared palette and the panoramic valley shader: spherical mapping, seam/pole treatment, restrained motion and scenic contrast. |
++| `assets/environment/sovereign_valley_v2.png` | Generated 2:1 environment panorama, based on the user's visual reference; see the adjacent provenance notes. |
+ | `ui/piece_visual.gd`, `ui/piece_*.gdshader` | Reusable jade/glass/gold piece visuals, shared geometry, instance-specific material fades and colour. |
+ | `ai/bot.gd` | Computer opponent (Easy / Normal / Hard). Uses only the engine's public queries, `clone()` and `apply_trusted()`. |
+ | `tests/` | Headless rule tests and the UI smoke test. |
+@@ -83,3 +84,13 @@
+ ```
+ 
+ It uses production visuals and lighting, checks node picking and material fading, and does not instantiate or change game rules. The reference comparison loads `../ChatGPT Image Dec 24, 2026, 03_57_36 PM.png` directly.
++
++## Continuous valley background
++
++The generated panorama stays fixed in world direction while the existing camera orbits. `valley_sky.gdshader` handles the horizontal seam, smooth polar caps and a pole-preserving latitude warp so the usual downward camera angle still shows the valley. It adds small lake ripples, masked waterfall brightness movement and slow horizon mist; reduced motion freezes them all. High contrast dims the scenery, and a gentle central veil keeps the board readable.
++
++`yaw_turns`, `horizon_drop` and `board_clearance` in that shader control orientation, framing and scenic contrast. This is a spherical distant environment, not navigable 3D terrain or a physically simulated lake. The generated texture is 1774×887, so fine details remain soft at large display sizes. [Background review, screenshots and limitations](../visual-review/background-v1/REVIEW.md).
++
++```
++godot --path TriAxis/prototype --script res://tests/background_review.gd -- <output_directory>
++```
+--- a/TriAxis/CHANGELOG.md
++++ b/TriAxis/CHANGELOG.md
+@@ -9,6 +9,15 @@
+ ---
+ 
+ ## 2026-12-24
++
++### 360° 山水背景升級
++
++- 依使用者提供的概念圖，以內建 ImageGen 產生專用的 2:1 山水環景；最終素材為 `assets/environment/sovereign_valley_v2.png`，1774×887。
++- 將原本的噪聲山形背景改為連續球面環景，增加山壁、植被、瀑布、天空光感及湖面倒影；保持世界座標中的環繞效果。
++- Shader 增加左右邊界混合、上下極點平滑及保留極點的緯度映射，讓預設俯視角仍能看到山谷。
++- 加入低幅度湖面波紋、局部瀑布亮度微動與薄霧；減少動態時凍結。棋盤中央以淡霧降低背景反差，高對比模式會壓暗背景。
++- `board3d.gd` 僅加入環景資源與高對比參數連接；棋盤、棋子、燈光、相機操作與遊戲規則保持原有實作。
++- 新增 `tests/background_review.gd`，驗證整圈一致、接縫及降低動態，並保存各方向與極端俯仰畫面。素材來源、完整生成提示、測試與限制見 [背景檢查紀錄](visual-review/background-v1/REVIEW.md)。
+ 
+ ### 棋子材質 v0.2：玉石・玻璃・古金
+ 
+--- /dev/null
++++ b/TriAxis/prototype/tests/background_review.gd
+@@ -0,0 +1,80 @@
++## Background-only review, reusing the existing visual fixture and screenshot UI.
++## godot --path TriAxis/prototype --script res://tests/background_review.gd -- <out_dir>
++extends "res://tests/visual_review.gd"
++
++
++func _run() -> void:
++	await _frames()
++	board.apply_settings()
++	board.set_explode(1.0)
++	var positions := [Vector3i(-1,-1,1), Vector3i(1,-1,1), Vector3i(-1,1,0), Vector3i(1,1,0),
++		Vector3i(-1,-1,0), Vector3i(1,-1,0), Vector3i(-1,1,-1), Vector3i(1,1,-1)]
++	var roles := [3, 2, 1, 0]
++	var state := {}
++	for i in 8:
++		state[positions[i]] = {"owner": i / 4, "type": roles[i % 4]}
++	board.show_state(state)
++	heading.text = "TRIAXIS / Valley of Sovereignty"
++	subtitle.text = "360-degree world-locked environment / existing board, pieces and lighting"
++	for view in [["01_default", 30, 26], ["02_isometric", 45, 35.264],
++		["03_east", 90, 20], ["04_south", 180, 20], ["05_west", 270, 20],
++		["06_upward", 30, -55], ["07_downward", 30, 72],
++		["08_texture_seam", 216, 10], ["09_zenith", 30, -80], ["10_nadir", 30, 80]]:
++		board.set_view(view[1], view[2])
++		await _shot(view[0])
++	board.reset_view()
++	Palette.high_contrast = true
++	board.apply_settings()
++	await _shot("11_high_contrast")
++	Palette.high_contrast = false
++	board.apply_settings()
++	# Check only scenery pixels, excluding moving piece/UI state.
++	for child in board._world.get_children():
++		if child is GeometryInstance3D or child is Node3D and not child is Camera3D and not child is Light3D:
++			child.hide()
++	board._world.get_child(0).show()
++	board.set_view(0, 20)
++	await _frames()
++	var first: Image = board._vp.get_texture().get_image()
++	await _frames(15)
++	var still: Image = board._vp.get_texture().get_image()
++	_check(_sample_difference(first, still) < 0.0001, "Reduced motion did not freeze scenery")
++	board.set_view(360, 20)
++	await _frames()
++	var full_turn: Image = board._vp.get_texture().get_image()
++	var turn_error := _sample_difference(first, full_turn)
++	_check(turn_error < 0.01, "Full rotation changed the environment")
++	print("full-turn sampled pixel error: ", turn_error)
++	for seam_yaw in [0.0, 216.0]:
++		board.set_view(seam_yaw - 0.02, 0)
++		await _frames()
++		var left: Color = _centre_color()
++		board.set_view(seam_yaw + 0.02, 0)
++		await _frames()
++		var right: Color = _centre_color()
++		var delta := Vector3(left.r - right.r, left.g - right.g, left.b - right.b).length()
++		_check(delta < 0.06, "Visible azimuth seam at " + str(seam_yaw))
++		print("seam ", seam_yaw, " colour delta: ", delta)
++	board.set_view(30, 35)
++	board.reduce_motion = false
++	board.apply_settings()
++	await _shot("12_lake_motion")
++	print("Background review: ", failures, " failures")
++	quit(1 if failures else 0)
++
++
++func _centre_color() -> Color:
++	var img: Image = board._vp.get_texture().get_image()
++	return img.get_pixel(img.get_width() / 2, img.get_height() / 2)
++
++
++func _sample_difference(a: Image, b: Image) -> float:
++	var largest := 0.0
++	for y in 12:
++		for x in 20:
++			var px := int((x + 0.5) * a.get_width() / 20.0)
++			var py := int((y + 0.5) * a.get_height() / 12.0)
++			var ca := a.get_pixel(px, py)
++			var cb := b.get_pixel(px, py)
++			largest = maxf(largest, Vector3(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b).length())
++	return largest
+--- /dev/null
++++ b/TriAxis/prototype/assets/environment/README.md
+@@ -0,0 +1,10 @@
++# Valley panorama provenance
++
++Created 2026-12-24 with the built-in ImageGen tool, using the user's `TriAxis/ChatGPT Image Dec 24, 2026, 03_57_36 PM.png` as visual reference. No external stock images or downloaded scenery were used.
++
++- `sovereign_valley_v1.png`: initial generated panorama, retained as the source for the refinement.
++- `sovereign_valley_v2.png`: final selected refinement, referenced by `ui/board3d.gd`.
++- Both outputs are **1774×887**, 2:1. The tool did not return the requested 3840×1920/4096×2048 resolution; these are not 4K assets.
++- Original generated files remain in the tool's default local output directory; the game uses the copies in this project.
++
++The shader supplies seam blending and pole smoothing; do not assume the raw image edges are perfectly tileable. This is a distant environment texture, without terrain geometry or true reflection/refraction. See [review and screenshots](../../../visual-review/background-v1/REVIEW.md) and [the actual prompt set](../../../visual-review/background-v1/PROMPTS.md).
