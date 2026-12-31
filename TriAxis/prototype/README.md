@@ -1,11 +1,12 @@
 # Triaxis Prototype (Godot 4)
 
-A local prototype of the Triaxis rules, for two players on one device or one player against the computer. It plays two rule sets, chosen on the start panel before each game:
+A local prototype of the Triaxis rules, for two players on one device or one player against the computer. It plays three rule sets, chosen on the start panel before each game:
 
-- **Standard v0.2 候選** (default): `../Triaxis_Game_Rulebook_v0.2.md`. Protection needs the General next to the Guard; any two soldiers next to a Guard or Cannon encircle it (90° or 180°); throne support is counted before the General steps in, with the General included; as in v0.1, the enemy Guard must be gone before the throne can be taken (designer decision C6; the rulebook's local Guard block is a switch that every preset leaves off); tie-break stages are Normal and Sudden Death, 20 quiet moves each.
+- **Standard v3.0 候選** (default): `../Triaxis_Game_Rulebook_v3.0.md`. Everything in v0.2 below, plus defensive encirclement: a Guard or Cannon may step between two enemy soldiers, and the enemy may take it with one of those soldiers on the very next move. **王者覺醒 / Sovereign Awakening** is a checkbox for v3.0 games (off by default): once a side's Guard is removed by an enemy attack, its General may also capture one step diagonally, like a cannon.
+- **v0.2 對照（C6）**: `../Triaxis_Game_Rulebook_v0.2.md` as played. Protection needs the General next to the Guard; any two soldiers next to a Guard or Cannon encircle it (90° or 180°); throne support is counted before the General steps in, with the General included; as in v0.1, the enemy Guard must be gone before the throne can be taken (designer decision C6); tie-break stages are Normal and Sudden Death, 20 quiet moves each.
 - **v0.1 對照**: `../Triaxis_Game_Rulebook_v0.1.md`, as the comparison baseline.
 
-Rule interpretations for both are recorded in `../RULE_DECISIONS.md`. Each v0.2 change is a separate switch in `rules/config.gd`; `Config.preset("v0.2")` turns them all on and `Config.new()` is the v0.1 baseline.
+Rule interpretations are recorded in `../RULE_DECISIONS.md`. Each change is a separate switch in `rules/config.gd`; `Config.preset("v3.0")` and `Config.preset("v0.2")` build those rule sets and `Config.new()` is the v0.1 baseline.
 
 Requires **Godot 4.5** (standard build, not .NET). Developed and tested with 4.5-stable.
 
@@ -60,10 +61,10 @@ godot --path TriAxis/prototype --script res://tests/ui_smoke.gd -- <screenshot_d
 ## Compare rule sets
 
 ```
-godot --headless --path TriAxis/prototype --script res://tests/balance_bench.gd -- 40 1
+godot --headless --path TriAxis/prototype --script res://tests/balance_bench.gd -- 40 1 A,B,C,D
 ```
 
-Plays computer-vs-computer games under v0.1 and v0.2 with fixed seeds (here 40 games each at Normal level) and prints result types, game length, quiet runs, how often Sudden Death is reached and 180° encirclements.
+Plays computer-vs-computer games with fixed seeds (here 40 per group at Normal level) for the groups in rulebook v3.0 §14: A = v0.2 (C6), B = v3.0, C = v3.0 with Sovereign Awakening, D = v0.2 with Sovereign Awakening; `v0.1` is also accepted. It prints result types, game length, how often Sudden Death is reached, the first-mover record, how the side that first lost its Guard fared, defensive rights created and used, and awakenings.
 
 ## Layout
 

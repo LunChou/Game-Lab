@@ -57,7 +57,9 @@ var _bot_failed := false
 var _setup_vs_bot := true
 var _setup_level: int = Bot.Level.NORMAL
 ## Rules for the next game: "v0.2" (test candidate) or "v0.1" (baseline).
-var _setup_rules := "v0.2"
+var _setup_rules := "v3.0"
+## v3.0 new-game option Sovereign Awakening (off by default, fixed once started).
+var _setup_awakening := false
 var _setup_bot_side := 1
 ## Nodes touched by the last action, marked so the opponent's move is easy to see.
 var last_marks: Array = []
@@ -371,15 +373,16 @@ func _build_layout() -> void:
 
 ## One-paragraph summary of each rules version for the start screen.
 const RULES_SUMMARY := {
+	"v3.0": "以 v0.2（C6）為基礎。新增防禦性夾殺：士／炮可以闖入兩顆敵兵之間，但對方緊接的下一手可選擇移動其中一兵吃掉它（可不吃，過手即失效）。",
 	"v0.2": "將士相鄰（距離 1）才保護；兩兵正交夾住敵士／敵炮即可消滅（90° 或 180°）；須先除掉敵士，再由將與友軍（含將）佔王座相鄰點過半後入位；破局只有正常／最終兩階段，各 20 手。",
 	"v0.1": "將士距離 ≤ 2 保護；兩兵須成 90° 包圍；奪王座時將以外的友軍佔過半；敵士存活即封鎖王座；破局為正常／圍城／最終 40／20／20 手。",
 }
 
 const LEGEND_COMMON := "將 General　士 Guard　兵 Soldier　炮 Cannon　　赤方＝赤玉色　青方＝青玉色\n"
-const LEGEND_2D := "象牙框＝已選取　藕紫框＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅框＝可吃子　橙框＝連線／包圍目標　青綠框＝可點選　古銅框＝王座　保＝士受將保護\n" + \
+const LEGEND_2D := "象牙框＝已選取　藕紫框＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅框＝可吃子　橙框＝連線／包圍目標　青綠框＝可點選　古銅框＝王座　保＝士受將保護　覺＝將已王者覺醒\n" + \
 	"每層以 x 為橫軸（左 -1 → 右 +1）、y 為縱軸（上 +1 → 下 -1）；同一 (x,y) 在相鄰層亦為正交相鄰。"
 const LEGEND_3D := "玉石・玻璃・古金：兵＝實心玉石、無金邊　炮＝小亮核心、細金邊　士＝深玉核心、厚單金邊　將＝最大、雙金邊\n" + \
-	"光暈：象牙＝已選取　藕紫＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅＝可吃子　橙＝連線／包圍目標　青綠＝可點選　古銅雙環＝王座　玉綠光環＝士受將保護\n" + \
+	"光暈：象牙＝已選取　藕紫＝上一步　淺青點＝可移動／放置　琥珀紅點＝放下觸發三兵連線　琥珀紅＝可吃子　橙＝連線／包圍目標　青綠＝可點選　古銅雙環＝王座　玉綠光環＝士受將保護　覺＝將已王者覺醒\n" + \
 	"左鍵點選、拖曳旋轉（可從下方仰視）、滾輪縮放；「等角」固定視角；「層距」拉開三層；「顯示 上/中/下」只操作單一層；擋住目標的棋子會自動變淡。"
 
 
@@ -560,7 +563,9 @@ func _start(first: int) -> void:
 	if bot_player != -1:
 		_bot = Bot.new(_setup_level)
 	# Rules are fixed for the whole game; they change only when a new game starts.
-	game.config = Config.preset(_setup_rules)
+	var cfg = Config.preset(_setup_rules)
+	cfg.sovereign_awakening = _setup_awakening and _setup_rules == "v3.0"
+	game.config = cfg
 	game.new_game(first)
 	started = true
 	_clear_selection()
@@ -870,6 +875,14 @@ func _click_combat(p: Vector3i) -> void:
 		if pc.type == Game.PieceType.GENERAL:
 			var th := _throne_hint(pc)
 			hint = th if hint == "" else hint + "\n" + th
+		if pc.type == Game.PieceType.GUARD or pc.type == Game.PieceType.CANNON:
+			var risky: Array = []
+			for a in game.actions_for_piece(pc.id):
+				if game.intrusion_risk(pc.owner, pc.type, a.to) and not risky.has(Board.fmt(a.to)):
+					risky.append(Board.fmt(a.to))
+			if not risky.is_empty():
+				var rh := "闖入風險：走到 %s 會落在兩顆敵兵之間，對方下一手可防禦夾殺。" % "、".join(risky)
+				hint = rh if hint == "" else hint + "\n" + rh
 		if pc.type == Game.PieceType.GENERAL or pc.type == Game.PieceType.GUARD:
 			var lh := _link_hint(pc)
 			if lh != "":
@@ -926,6 +939,13 @@ func _render_cells() -> void:
 				for a in game.legal_actions():
 					hl[a.pos] = "pick"
 			Game.Phase.COMBAT:
+				if selected == -1 and not game.defense_right.is_empty() \
+						and game.defense_right.owner == game.current_player:
+					# v3.0: show the intruder and the soldiers that may take it.
+					for a in game.legal_actions():
+						if a.get("defensive", false):
+							hl[game.pieces[a.piece].pos] = "pick"
+							hl[a.to] = "target"
 				if selected != -1 and game.pieces.has(selected):
 					hl[game.pieces[selected].pos] = "select"
 					for a in game.actions_for_piece(selected):
@@ -954,6 +974,8 @@ func _render_cells() -> void:
 			"blocking": started and game.phase == Game.Phase.COMBAT and not pc.is_empty() \
 				and pc.type == Game.PieceType.GUARD and game.config.guard_blocks_only_adjacent_protected \
 				and game.throne_blocked(1 - pc.owner),
+			"awakened": started and not pc.is_empty() and pc.type == Game.PieceType.GENERAL \
+				and game.awakened[pc.owner],
 			"throne": started and game.throne_set and p == game.throne,
 			"forbidden": p == Board.CENTER and not game.throne_set,
 			"highlight": hl.get(p, "") if show_board else "",
@@ -970,6 +992,7 @@ func _render_cells() -> void:
 		c.piece_type = s.type
 		c.is_protected = s.protected
 		c.is_blocking = s.blocking
+		c.is_awakened = s.awakened
 		c.is_throne = s.throne
 		c.forbidden_center = s.forbidden
 		c.highlight = s.highlight
@@ -993,6 +1016,9 @@ func _render_status() -> void:
 			line += "（電腦）"
 	if bot_player != -1:
 		line += "　　[color=#9aa0aa]對電腦・%s・電腦執%s[/color]" % [Bot.LEVEL_NAMES[_bot.level], PLAYER_NAMES[bot_player]]
+	if started:
+		line += "　　[color=#9aa0aa]%s%s[/color]" % [Config.VERSION_NAMES.get(game.config.version, game.config.version),
+			"・王者覺醒" if game.config.sovereign_awakening else ""]
 	lines.append(line)
 	var counts := "棋子數　%s %d　%s %d" % [_pname(0), game.pieces_of(0).size(), _pname(1), game.pieces_of(1).size()]
 	lines.append(counts)
@@ -1014,6 +1040,19 @@ func _render_status() -> void:
 			gate.append("%s：%s　王座支援 %s" % [_pname(pl), gate_text,
 				("[color=#2ecc71]%d / %d[/color]" if sup >= game.support_needed() else "%d / %d") % [sup, game.support_needed()]])
 		lines.append("　　".join(gate))
+		var extra: Array = []
+		if game.config.sovereign_awakening:
+			var woke: Array = []
+			for pl in 2:
+				if game.awakened[pl]:
+					woke.append(_pname(pl) + "將已覺醒")
+			extra.append("王者覺醒 ON" + ("：" + "、".join(woke) if not woke.is_empty() else ""))
+		if not game.defense_right.is_empty():
+			extra.append("[color=#E76D58]防禦夾殺權：%s本手可吃 %s 的%s[/color]" % [
+				_pname(game.defense_right.owner), Board.fmt(game.defense_right.pos),
+				Game.TYPE_NAMES[game.defense_right.type]])
+		if not extra.is_empty():
+			lines.append("　　".join(extra))
 	_status.text = "\n".join(lines)
 
 
@@ -1086,6 +1125,13 @@ func _render_start_controls() -> void:
 		_refresh())
 	_controls.add_child(rules)
 	_controls.add_child(_label(RULES_SUMMARY[_setup_rules], FS_SMALL))
+	if _setup_rules == "v3.0":
+		var wake := CheckBox.new()
+		wake.text = "王者覺醒 / Sovereign Awakening"
+		wake.button_pressed = _setup_awakening
+		wake.toggled.connect(func(on): _setup_awakening = on)
+		_controls.add_child(wake)
+		_controls.add_child(_label("己士遭敵方攻擊移除後，己將永久取得炮的對角吃子能力；競標棄士不觸發。開局後鎖定。", FS_SMALL))
 	_controls.add_child(_label("對戰模式", FS_HEAD))
 	var mode := OptionButton.new()
 	mode.add_item("對電腦", 1)
@@ -1192,7 +1238,12 @@ func _render_controls() -> void:
 			_controls.add_child(_label("點選一個空置角點（青框）作為本局王座。", FS_SMALL))
 		Game.Phase.COMBAT:
 			_controls.add_child(_label("%s 行動" % PLAYER_NAMES[game.current_player], FS_HEAD))
-			_controls.add_child(_label("點選己方棋子，再點選目的地。兵移至空點形成%s時會自動消滅敵士／敵炮。" % ("兩兵夾殺（90° 或 180°）" if game.config.encircle_any_angle else " 90° 包圍"), FS_SMALL))
+			_controls.add_child(_label("點選己方棋子，再點選目的地。兵移至空點形成%s時會自動消滅敵士／敵炮。%s" % [
+				"兩兵夾殺（90° 或 180°）" if game.config.encircle_any_angle else " 90° 包圍",
+				"士／炮可闖入兩敵兵之間，但對方下一手可防禦夾殺。" if game.config.defensive_encirclement else ""], FS_SMALL))
+			if not game.defense_right.is_empty() and game.defense_right.owner == game.current_player:
+				_controls.add_child(_label("本手可防禦夾殺 %s 的%s：點選青綠框的兵，再點橘框目標；也可以改走其他棋（權利隨即失效）。" % [
+					Board.fmt(game.defense_right.pos), Game.TYPE_NAMES[game.defense_right.type]], FS_SMALL))
 			if selected != -1:
 				_controls.add_child(_button("取消選取", func():
 					_clear_selection()

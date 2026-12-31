@@ -13,7 +13,8 @@ const Config = preload("res://rules/config.gd")
 const HEADER := ["序號", "攻守手數", "階段", "破局階段", "行動方", "行動", "數值",
 	"棋子", "起點", "終點", "移除棋子", "赤方棋子數", "青方棋子數", "說明",
 	"規則版本", "對戰設定", "無進展手數", "赤士受保護", "青士受保護",
-	"赤士封鎖王座", "青士封鎖王座", "赤方王座支援", "青方王座支援", "夾殺", "結果"]
+	"赤士封鎖王座", "青士封鎖王座", "赤方王座支援", "青方王座支援", "夾殺", "結果",
+	"移除原因", "防禦夾殺權", "赤將覺醒", "青將覺醒"]
 
 
 ## The whole record as CSV text (without the byte-order mark).
@@ -21,6 +22,8 @@ const HEADER := ["序號", "攻守手數", "階段", "破局階段", "行動方"
 static func to_csv(g, setup := "") -> String:
 	var lines: Array = [_row(HEADER)]
 	var version: String = Config.VERSION_NAMES.get(g.config.version, g.config.version)
+	if g.config.version == "v3.0" or g.config.sovereign_awakening:
+		version += "・王者覺醒 " + ("ON" if g.config.sovereign_awakening else "OFF")
 	var last_seq: int = g.records.size()
 	for r in g.records:
 		var combat: bool = r.phase == Game.Phase.COMBAT or r.phase == Game.Phase.GAME_OVER
@@ -51,6 +54,10 @@ static func to_csv(g, setup := "") -> String:
 			r.support[1] if throne_known else "",
 			r.encircle,
 			_result(g) if r.seq == last_seq and g.is_over() else "",
+			r.reason,
+			r.right,
+			_yes(r.awakened[0]) if combat else "",
+			_yes(r.awakened[1]) if combat else "",
 		]))
 	return "\r\n".join(lines) + "\r\n"
 

@@ -222,3 +222,57 @@ func test_stronger_levels_keep_a_local_throne_block() -> void:
 				"v0.2 level %d seed %d keeps Blue off the throne (chose %s)" % [level, s, str(a)])
 	done()
 
+
+
+# --------------------------------------------------------------------------
+# Standard v3.0 candidate rules
+# --------------------------------------------------------------------------
+
+func _v30(awaken: bool) -> Config:
+	var c := Config.preset("v3.0") as Config
+	c.sovereign_awakening = awaken
+	return c
+
+
+func test_every_level_plays_legal_v30_games() -> void:
+	for level in [Bot.Level.EASY, Bot.Level.NORMAL, Bot.Level.HARD]:
+		for awaken in [false, true]:
+			var bots := [null, null]
+			bots[level % 2] = _make_bot(level, 300 + level)
+			var label := "v3.0 level %d awakening %s" % [level, awaken]
+			var g := _play(bots, 950 + level * 2 + int(awaken), label, _v30(awaken))
+			check(g != null, label + " completed")
+	done()
+
+
+func test_stronger_levels_use_a_defensive_capture() -> void:
+	# Blue's Guard just stepped between two Red soldiers; taking it is free.
+	for level in [Bot.Level.NORMAL, Bot.Level.HARD]:
+		var g := combat([
+			[P0, GENERAL, v(-1, -1, -1)], [P0, SOLDIER, v(-1, 0, 0)], [P0, SOLDIER, v(1, 0, 0)],
+			[P0, SOLDIER, v(-1, 1, -1)],
+			[P1, GENERAL, v(0, 1, 0)], [P1, GUARD, v(0, 0, 1)], [P1, CANNON, v(1, -1, 1)],
+			[P1, SOLDIER, v(1, 1, -1)],
+		], v(-1, -1, 1), P1, Game.Stage.NORMAL, _v30(false))
+		play(g, v(0, 0, 1), v(0, 0, 0))
+		var a: Dictionary = _make_bot(level, 7).choose(g.clone(P0), P0)
+		check(a.get("defensive", false), "level %d takes the intruding Guard (chose %s)" % [level, str(a)])
+	done()
+
+
+func test_stronger_levels_use_an_awakened_capture() -> void:
+	# Red's awakened General can take Blue's cannon on a space diagonal.
+	for level in [Bot.Level.NORMAL, Bot.Level.HARD]:
+		var g := combat([
+			[P0, GENERAL, v(0, -1, 0)], [P0, SOLDIER, v(1, 1, 1)], [P0, SOLDIER, v(1, -1, 1)],
+			[P1, GENERAL, v(1, 0, 0)], [P1, CANNON, v(-1, 0, -1)], [P1, GUARD, v(1, 1, -1)],
+			[P1, SOLDIER, v(-1, -1, 1)],
+		], v(-1, 1, 1), P0, Game.Stage.NORMAL, _v30(true))
+		g.awakened = [true, false]
+		g._resolve_tiebreak()
+		var a: Dictionary = _make_bot(level, 8).choose(g.clone(P0), P0)
+		var cannon_id: int = g.piece_at(v(-1, 0, -1)).id
+		var guard_id: int = g.piece_at(v(1, 1, -1)).id
+		check(a.get("capture", -1) in [cannon_id, guard_id],
+			"level %d takes material with the General (chose %s)" % [level, str(a)])
+	done()

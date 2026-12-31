@@ -4,6 +4,7 @@
 extends SceneTree
 
 const Game = preload("res://rules/game.gd")
+const Config = preload("res://rules/config.gd")
 const Palette = preload("res://ui/palette.gd")
 
 var ui
@@ -231,12 +232,49 @@ func _run() -> void:
 		push_error("formation or throne hint check failed")
 		quit(1)
 		return
+
+	# v3.0 defensive encirclement through clicks: Blue's Guard steps between
+	# two Red soldiers, then Red clicks a soldier and the Guard.
+	ui._clear_selection()
+	g.config = Config.preset("v3.0")
+	g.config.sovereign_awakening = true
+	g.setup_position(Game.Phase.COMBAT, [
+		[0, Game.PieceType.GENERAL, Vector3i(-1, -1, -1)], [0, Game.PieceType.SOLDIER, Vector3i(-1, 0, 0)],
+		[0, Game.PieceType.SOLDIER, Vector3i(1, 0, 0)], [0, Game.PieceType.SOLDIER, Vector3i(-1, 1, -1)],
+		[1, Game.PieceType.GENERAL, Vector3i(0, 1, 0)], [1, Game.PieceType.GUARD, Vector3i(0, 0, 1)],
+		[1, Game.PieceType.CANNON, Vector3i(1, -1, 1)], [1, Game.PieceType.SOLDIER, Vector3i(1, 1, -1)],
+	], {"to_move": 1, "throne": Vector3i(-1, -1, 1)})
+	ui._on_cell_clicked(Vector3i(0, 0, 1))
+	var risk_hint: String = ui.hint
+	print("intrusion hint: ", risk_hint)
+	ui._on_cell_clicked(Vector3i(0, 0, 0))
+	ui._refresh()
+	var marked_target: String = ui.cells[Vector3i(0, 0, 0)].highlight
+	var marked_pick: String = ui.cells[Vector3i(1, 0, 0)].highlight
+	print("defensive right: ", g.defense_right, " target=", marked_target, " soldier=", marked_pick)
+	await _shot("14c_defensive_right")
+	ui._on_cell_clicked(Vector3i(1, 0, 0))
+	ui._on_cell_clicked(Vector3i(0, 0, 0))
+	ui._refresh()
+	var guard_gone: bool = g.find_piece(1, Game.PieceType.GUARD).is_empty()
+	var blue_awake: bool = g.awakened[1]
+	print("after defensive capture: guard gone=", guard_gone, " blue awakened=", blue_awake)
+	await _shot("14d_awakened")
+	var v3_ok: bool = risk_hint.contains("闖入風險") and marked_target == "target" and marked_pick == "pick" \
+		and guard_gone and blue_awake and ui.cells[Vector3i(0, 1, 0)].is_awakened
+	if not v3_ok:
+		push_error("v3.0 defensive encirclement / awakening UI check failed")
+		quit(1)
+		return
+
 	# A whole game against the computer (NORMAL) through the real UI and its
 	# worker thread; the human side plays random legal actions.
 	ui._restart()
 	ui._setup_vs_bot = true
 	ui._setup_level = 1
 	ui._setup_bot_side = 1
+	ui._setup_rules = "v3.0"
+	ui._setup_awakening = true
 	ui.set_view_3d(true)
 	ui._board3d.set_focus_layer(null)
 	await _shot("15_vs_bot_setup")

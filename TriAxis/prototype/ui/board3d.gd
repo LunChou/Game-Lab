@@ -659,6 +659,9 @@ func show_state(state: Dictionary) -> void:
 		if s.get("blocking", false):
 			tag = "保封"
 			tag_color = pal.brass
+		if s.get("awakened", false):
+			tag = "覺"
+			tag_color = pal.brass
 		if s.get("forbidden", false):
 			tag = "禁"
 			tag_color = Color("#B9A8D3")

@@ -1,12 +1,14 @@
 ## Tunable prototype parameters (rulebook §12). Both sides always share one config.
 ##
 ## Config.new() is the v0.1 baseline (rulebook v0.1 plus decisions C1–C5).
-## Config.preset("v0.2") is the Standard v0.2 test candidate (rulebook v0.2 §0).
-## Each v0.2 change is its own switch, so single changes can be tested alone.
+## Config.preset("v0.2") is the v0.2 candidate as played (rulebook v0.2 §0 + C6).
+## Config.preset("v3.0") is the v3.0 Standard candidate (rulebook v3.0 §12.1):
+## v0.2 plus defensive encirclement; Sovereign Awakening is a separate option.
+## Each change is its own switch, so single changes can be tested alone.
 extends RefCounted
 
-const VERSIONS := ["v0.2", "v0.1"]
-const VERSION_NAMES := {"v0.2": "Standard v0.2 候選", "v0.1": "v0.1 對照"}
+const VERSIONS := ["v3.0", "v0.2", "v0.1"]
+const VERSION_NAMES := {"v3.0": "Standard v3.0 候選", "v0.2": "v0.2 對照（C6）", "v0.1": "v0.1 對照"}
 
 ## Which preset this config came from; written to game records and CSV.
 var version := "v0.1"
@@ -42,6 +44,17 @@ var throne_support_includes_general := false
 ## orthogonally next to the throne and protected in the current stage blocks.
 var guard_blocks_only_adjacent_protected := false
 
+## v3.0 §8.2 defensive encirclement. false (v0.1, v0.2): a Guard or Cannon may
+## not end its move on a node encircled by enemy soldiers. true (v3.0): it may,
+## and the enemy gets one defensive capture right for the very next move.
+var defensive_encirclement := false
+
+## v3.0 §9 Sovereign Awakening (a new-game option, off by default). When a
+## side's Guard is removed by an enemy attack in combat, that side's General
+## gains the cannon's diagonal captures for the rest of the game. A Guard paid
+## in the auction never triggers it.
+var sovereign_awakening := false
+
 ## §11.2 tie-break stages. true (v0.1): Normal → Siege → Sudden Death.
 ## false (v0.2): Normal → Sudden Death, with no Siege stage.
 var use_siege_stage := true
@@ -60,7 +73,7 @@ var no_progress_sudden_death := 20
 var forbidden_repetition := 3
 
 
-## A config for a rules version: "v0.1" (baseline) or "v0.2" (test candidate).
+## A config for a rules version: "v0.1", "v0.2" or "v3.0".
 static func preset(name: String) -> RefCounted:
 	var c = load("res://rules/config.gd").new()
 	c.version = name
@@ -74,6 +87,11 @@ static func preset(name: String) -> RefCounted:
 		c.use_siege_stage = false
 		c.no_progress_normal = 20
 		c.no_progress_sudden_death = 20
+	if name == "v3.0":
+		var base = preset("v0.2")
+		base.version = "v3.0"
+		base.defensive_encirclement = true
+		return base
 	return c
 
 

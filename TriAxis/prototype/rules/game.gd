@@ -10,7 +10,8 @@
 ##   pass  : {}
 ##   pay   : {pieces: Array[int]}
 ##   throne: {pos: Vector3i}
-##   move  : {piece: id, to: Vector3i, capture: id or -1, encircle: id or -1, throne: bool}
+##   move  : {piece: id, to: Vector3i, capture: id or -1, encircle: id or -1, throne: bool,
+##            defensive: bool}  (defensive: v3.0 defensive encirclement capture)
 extends RefCounted
 
 const Board = preload("res://rules/board.gd")
@@ -66,7 +67,10 @@ var event_log: Array[String] = []
 ## One structured row per event_log line, for exporting the game record.
 ## Keys: seq, move_no, phase, stage, actor, action, amount, piece, from, to,
 ## removed, count0, count1, text, no_progress, protected, blocking, support,
-## encircle. protected / blocking / support are two-element arrays indexed by
+## encircle, reason, awakened, right. reason: why pieces were removed (三兵連線,
+## 棄子, 吃子, 主動夾殺, 防禦夾殺). awakened: per side. right: the pending
+## defensive right after this line, e.g. "赤方→士(0,0,0)", or "".
+## protected / blocking / support are two-element arrays indexed by
 ## player (blocking[p]: p's Guard blocks the enemy's throne). encircle
 ## describes a soldier encirclement, such as "180°（2 兵）". Lines the engine writes by itself (phase
 ## changes, reveals, results) have actor -1 and action "系統".
@@ -79,6 +83,15 @@ var last_error := ""
 
 ## Legal combat actions for the player to move, after the repetition filter.
 var _combat_actions: Array = []
+
+## v3.0 §9: whether each side's General has awakened (cannon-style diagonal
+## captures). Set only when that side's Guard is removed by an enemy attack.
+var awakened := [false, false]
+
+## v3.0 §8.2: the one pending defensive capture right, or {} for none.
+## {owner: the side that may use it, target: piece id, pos: Vector3i, type}.
+## It lasts for exactly the owner's next move.
+var defense_right := {}
 
 ## When true, nothing is written to event_log (used by search copies).
 var silent := false
@@ -116,6 +129,8 @@ func new_game(first_deployer: int) -> void:
 	records.clear()
 	move_no = 0
 	_ctx = {}
+	awakened = [false, false]
+	defense_right = {}
 	_combat_actions = []
 	deploy_first = first_deployer
 	current_player = first_deployer
@@ -149,6 +164,7 @@ func setup_position(target_phase: int, spec: Array, opts: Dictionary = {}) -> vo
 		Phase.COMBAT:
 			throne = opts.get("throne", Board.CENTER)
 			throne_set = true
+			awakened = opts.get("awakened", [false, false]).duplicate()
 			_start_combat(opts.get("to_move", 0), opts.get("stage", Stage.NORMAL))
 		_:
 			phase = target_phase
@@ -184,6 +200,8 @@ func clone(viewer: int = -1) -> RefCounted:
 	g.endgame_triggered = endgame_triggered
 	g.combat_first = combat_first
 	g.move_no = move_no
+	g.awakened = awakened.duplicate()
+	g.defense_right = defense_right.duplicate()
 	g.winner = winner
 	g.result = result
 	g.result_detail = result_detail
@@ -481,7 +499,8 @@ func _apply_place(a: Dictionary) -> void:
 	var type := PieceType.CANNON if placements[player] < config.cannons_per_side else PieceType.SOLDIER
 	if not silent:
 		_set_ctx({"actor": player, "action": "放置", "piece": TYPE_NAMES[type], "to": Board.fmt(a.pos),
-			"removed": _piece_label(a.capture) if a.capture != -1 else ""})
+			"removed": _piece_label(a.capture) if a.capture != -1 else "",
+			"reason": "三兵連線" if a.capture != -1 else ""})
 	_add_piece(player, type, a.pos)
 	placements[player] += 1
 	var msg := "%s在 %s 放置%s。" % [PLAYER_NAMES[player], Board.fmt(a.pos), TYPE_NAMES[type]]
@@ -590,7 +609,7 @@ func _apply_payment(ids: Array) -> bool:
 		return _fail("棄子必須是己方非將棋子，權重合計恰好為 %d。" % high_bid)
 	var names: Array = []
 	_set_ctx({"actor": auction_winner, "action": "棄子", "amount": high_bid,
-		"removed": "、".join(ids.map(func(id): return _piece_label(id)))})
+		"removed": "、".join(ids.map(func(id): return _piece_label(id))), "reason": "棄子"})
 	for id in ids:
 		names.append("%s%s" % [TYPE_NAMES[pieces[id].type], Board.fmt(pieces[id].pos)])
 		_remove_piece(id)
@@ -647,7 +666,7 @@ func basic_combat_actions(player: int) -> Array:
 			var tgt := piece_at(q)
 			if tgt.is_empty():
 				if (pc.type == PieceType.GUARD or pc.type == PieceType.CANNON) \
-						and _is_encircled_node(1 - player, q):
+						and _entry_forbidden(player, q):
 					continue
 				if pc.type == PieceType.SOLDIER:
 					var targets := encirclement_targets(player, pc.id, q)
@@ -659,18 +678,25 @@ func basic_combat_actions(player: int) -> Array:
 				else:
 					out.append(_move_action(pc.id, q, -1, -1, false))
 			elif tgt.owner != player and _can_ortho_capture(pc, tgt):
-				if pc.type == PieceType.GUARD and _is_encircled_node(1 - player, q):
+				if pc.type == PieceType.GUARD and _entry_forbidden(player, q):
 					continue
 				out.append(_move_action(pc.id, q, tgt.id, -1, false))
-		if pc.type == PieceType.CANNON:
+			elif tgt.owner != player and pc.type == PieceType.SOLDIER and _defense_target(player, tgt):
+				# v3.0 §8.2 B: step onto the intruder's node and capture it.
+				out.append(_move_action(pc.id, q, tgt.id, -1, false, true))
+		var diagonal: bool = pc.type == PieceType.CANNON \
+			or (pc.type == PieceType.GENERAL and awakened[player])
+		if diagonal:
+			# Cannons, and Awakened Generals (v3.0 §9.3): diagonal captures only,
+			# never a diagonal step to an empty node or into the throne.
 			for d in Board.diagonal_dirs():
 				var q: Vector3i = pc.pos + d
-				if not Board.in_bounds(q):
+				if not Board.in_bounds(q) or q == throne:
 					continue
 				var tgt := piece_at(q)
 				if tgt.is_empty() or tgt.owner == player or not _cannon_can_capture(tgt):
 					continue
-				if _is_encircled_node(1 - player, q):
+				if pc.type == PieceType.CANNON and _entry_forbidden(player, q):
 					continue
 				out.append(_move_action(pc.id, q, tgt.id, -1, false))
 	return out
@@ -748,28 +774,79 @@ func _cannon_can_capture(target: Dictionary) -> bool:
 	return true
 
 
-func _move_action(id: int, to: Vector3i, capture: int, encircle: int, to_throne: bool) -> Dictionary:
+func _move_action(id: int, to: Vector3i, capture: int, encircle: int, to_throne: bool,
+		defensive := false) -> Dictionary:
 	return {"type": "move", "piece": id, "to": to, "capture": capture,
-		"encircle": encircle, "throne": to_throne}
+		"encircle": encircle, "throne": to_throne, "defensive": defensive}
+
+
+## Guard/Cannon may not end on a node encircled by enemy soldiers, unless
+## defensive encirclement (v3.0) turns that into a risk instead of a ban.
+func _entry_forbidden(player: int, q: Vector3i) -> bool:
+	return not config.defensive_encirclement and _is_encircled_node(1 - player, q)
+
+
+## v3.0 §8.2 B: is target the intruder that `player` may capture right now?
+## The right must belong to player and still match the target, and at least
+## two of player's soldiers must still stand next to it.
+func _defense_target(player: int, target: Dictionary) -> bool:
+	if defense_right.is_empty() or defense_right.owner != player:
+		return false
+	if target.id != defense_right.target or target.pos != defense_right.pos:
+		return false
+	return _is_encircled_node(player, target.pos)
+
+
+## v3.0 §8.2 A: would a Guard/Cannon of `player` landing on q hand the enemy a
+## defensive capture right? Uses the board before the move; the captured piece
+## (if any) stands on q itself, so it is never one of the neighbours.
+func intrusion_risk(player: int, piece_type: int, q: Vector3i) -> bool:
+	if not config.defensive_encirclement:
+		return false
+	if piece_type != PieceType.GUARD and piece_type != PieceType.CANNON:
+		return false
+	return _is_encircled_node(1 - player, q)
 
 
 func _apply_move(a: Dictionary) -> void:
 	var player := current_player
 	var pc: Dictionary = pieces[a.piece]
 	var from: Vector3i = pc.pos
+	var defensive: bool = a.get("defensive", false)
 	move_no += 1
+	# §11.4 step 2: whatever happens, the old right is used up by this move.
+	var old_right := defense_right
+	defense_right = {}
+	# Removed enemy Guard (for Sovereign Awakening, v3.0 §9.2).
+	var guard_lost := false
+	for id in [a.capture, a.encircle]:
+		if id != -1 and pieces[id].type == PieceType.GUARD:
+			guard_lost = true
 	if not silent:
 		var gone: Array = []
-		for id in [a.capture, a.encircle]:
-			if id != -1:
-				gone.append(_piece_label(id))
-		_set_ctx({"actor": player, "action": "進入王座" if a.throne else "移動", "move_no": move_no,
+		var reason := ""
+		if a.capture != -1:
+			gone.append(_piece_label(a.capture))
+			reason = "防禦夾殺" if defensive else "吃子"
+		if a.encircle != -1:
+			gone.append(_piece_label(a.encircle))
+			reason = "主動夾殺"
+		var act := "移動"
+		if a.throne:
+			act = "進入王座"
+		elif defensive:
+			act = "防禦夾殺"
+		_set_ctx({"actor": player, "action": act, "move_no": move_no,
 			"piece": TYPE_NAMES[pc.type], "from": Board.fmt(from), "to": Board.fmt(a.to),
-			"removed": "、".join(gone)})
+			"removed": "、".join(gone), "reason": reason})
 	var msg := "%s：%s %s → %s" % [PLAYER_NAMES[player], TYPE_NAMES[pc.type], Board.fmt(from), Board.fmt(a.to)]
 	var removed := false
 	if a.capture != -1:
-		msg += "，吃%s" % TYPE_NAMES[pieces[a.capture].type]
+		var victim: Dictionary = pieces[a.capture]
+		if defensive:
+			msg += "，防禦夾殺%s%s" % [PLAYER_NAMES[victim.owner], TYPE_NAMES[victim.type]]
+		else:
+			msg += "，吃%s" % TYPE_NAMES[victim.type]
 		_remove_piece(a.capture)
 		removed = true
 	occupant.erase(from)
@@ -784,13 +861,23 @@ func _apply_move(a: Dictionary) -> void:
 		removed = true
 	no_progress = 0 if removed else no_progress + 1
 	_log(msg + "。")
-	# §11.4 step 2: wins first.
+	if not old_right.is_empty() and old_right.owner == player and not defensive:
+		_log("%s未行使防禦夾殺權，權利失效。" % PLAYER_NAMES[player])
+	# §11.4 step 3: wins first.
 	if a.throne:
 		_end(player, Result.SOVEREIGNTY, "%s的將進入王座。" % PLAYER_NAMES[player])
 		return
 	if _only_general_left(1 - player):
 		_end(player, Result.ELIMINATION, "%s只剩將。" % PLAYER_NAMES[1 - player])
 		return
+	# §11.4 step 4: awakening, then a new defensive right for a fresh intrusion.
+	if guard_lost and config.sovereign_awakening and not awakened[1 - player]:
+		awakened[1 - player] = true
+		_log("%s將王者覺醒：可對角一格吃子。" % PLAYER_NAMES[1 - player])
+	if intrusion_risk(player, pc.type, a.to) and _is_encircled_node(1 - player, a.to):
+		defense_right = {"owner": 1 - player, "target": pc.id, "pos": a.to, "type": pc.type}
+		_log("%s%s闖入包圍，%s本手取得防禦性夾殺權。" % [PLAYER_NAMES[player], TYPE_NAMES[pc.type],
+			PLAYER_NAMES[1 - player]])
 	current_player = 1 - player
 	_begin_turn()
 
@@ -877,13 +964,13 @@ func _filter_repetition(actions: Array) -> Array:
 
 
 func _record_state() -> void:
-	var key := _state_key(_entries(), current_player)
+	var key := _state_key(_entries(), current_player, awakened, defense_right)
 	history[key] = history.get(key, 0) + 1
 
 
 ## How often the current position has occurred in the current stage.
 func repetition_count() -> int:
-	return history.get(_state_key(_entries(), current_player), 0)
+	return history.get(_state_key(_entries(), current_player, awakened, defense_right), 0)
 
 
 func _entries() -> Dictionary:
@@ -896,23 +983,38 @@ func _entries() -> Dictionary:
 
 func _key_after(a: Dictionary) -> String:
 	var e := _entries()
+	var player := current_player
+	var woke := awakened.duplicate()
+	for id in [a.capture, a.encircle]:
+		if id != -1 and pieces[id].type == PieceType.GUARD and config.sovereign_awakening:
+			woke[1 - player] = true
+	var right := {}
+	var mover_type: int = pieces[a.piece].type
+	if intrusion_risk(player, mover_type, a.to):
+		right = {"owner": 1 - player, "pos": a.to, "type": mover_type}
 	if a.capture != -1:
 		e.erase(a.capture)
 	if a.encircle != -1:
 		e.erase(a.encircle)
 	e[a.piece][2] = a.to
-	return _state_key(e, 1 - current_player)
+	return _state_key(e, 1 - player, woke, right)
 
 
 ## Equivalent-state key (§11.1). Pieces are identified by side, type and
-## position only, so swapping identical soldiers is the same state.
-func _state_key(entries: Dictionary, to_move: int) -> String:
+## position only, so swapping identical soldiers is the same state. v3.0 adds
+## each side's awakening and the pending defensive right (owner, node, type).
+func _state_key(entries: Dictionary, to_move: int, woke: Array = [false, false],
+		right: Dictionary = {}) -> String:
 	var parts: Array = []
 	for id in entries:
 		var v: Array = entries[id]
 		parts.append("%d%d%d%d%d" % [v[0], v[1], v[2].x + 1, v[2].y + 1, v[2].z + 1])
 	parts.sort()
-	return "%s|T%s|S%d|P%d" % [",".join(parts), Board.fmt(throne), stage, to_move]
+	var r := "-"
+	if not right.is_empty():
+		r = "%d%s%d" % [right.owner, Board.fmt(right.pos), right.type]
+	return "%s|T%s|S%d|P%d|A%d%d|R%s" % [",".join(parts), Board.fmt(throne), stage, to_move,
+		int(woke[0]), int(woke[1]), r]
 
 
 # --------------------------------------------------------------------------
@@ -924,7 +1026,7 @@ func _find_legal(action: Dictionary) -> Dictionary:
 		var same := true
 		for k in a:
 			var want = a[k]
-			var got = action.get(k, -1 if k in ["capture", "encircle"] else (false if k == "throne" else null))
+			var got = action.get(k, -1 if k in ["capture", "encircle"] else (false if k in ["throne", "defensive"] else null))
 			if typeof(got) != typeof(want) or got != want:
 				same = false
 				break
@@ -972,6 +1074,7 @@ func _end(win: int, why: int, detail: String) -> void:
 	phase = Phase.GAME_OVER
 	current_player = -1
 	_combat_actions = []
+	defense_right = {}
 	if win == -1:
 		_log("和局。" + detail)
 	else:
@@ -1011,6 +1114,10 @@ func _log(msg: String) -> void:
 		"blocking": [throne_set and throne_blocked(1), throne_set and throne_blocked(0)],
 		"support": [throne_support(0), throne_support(1)] if throne_set else [-1, -1],
 		"encircle": c.get("encircle", ""),
+		"reason": c.get("reason", ""),
+		"awakened": awakened.duplicate(),
+		"right": "" if defense_right.is_empty() else "%s→%s%s" % [PLAYER_NAMES[defense_right.owner],
+			TYPE_NAMES[defense_right.type], Board.fmt(defense_right.pos)],
 	})
 
 
